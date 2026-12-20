@@ -358,9 +358,12 @@ class Caldav extends EA_Controller
                     }
 
                     // Validation and database failures now propagate rather than triggering deletion.
-                    Caldav_journal::atomicRemote(function () use ($events_model, $local_event, $provider, $revision) {
+                    Caldav_journal::atomicRemote(function () use ($events_model, $local_event, $provider, $revision, $time_changed) {
                         $events_model->save($local_event);
                         Caldav_journal::ack($provider, $local_event, $revision['etag']);
+                        if ($time_changed && !$local_event['is_unavailability']) {
+                            Appointment_notification_outbox::enqueue($local_event, 'save', true);
+                        }
                     });
                 } else {
                     Caldav_journal::ack($provider, $local_event, $revision['etag']);

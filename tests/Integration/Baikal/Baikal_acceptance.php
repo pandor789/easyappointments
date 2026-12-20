@@ -344,6 +344,14 @@ class Baikal_acceptance extends EA_Controller
             !Caldav_journal::hasUnsettled($this->provider) &&
             count(Caldav_journal::busyIntervals($this->provider)) === 1,
             'A real overlap did not create an appointment-scoped conflict.');
+        $this->load->library('availability');
+        $availableProvider = $this->provider;
+        $plan = array_fill_keys(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],
+            ['start' => '08:00', 'end' => '18:00', 'breaks' => []]);
+        $availableProvider['settings']['working_plan'] = json_encode($plan, JSON_THROW_ON_ERROR);
+        $hours = $this->availability->get_available_hours($this->today->modify('+5 days')->format('Y-m-d'), $service, $availableProvider);
+        $this->verify(!in_array('11:00', $hours, true) && in_array('15:00', $hours, true),
+            'Scoped conflict did not preserve unrelated bookable slots: ' . json_encode($hours));
         $external = $this->checkBusy($collisionUid, $this->day(5, '11:00:00'), $this->day(5, '12:00:00'));
         $this->verify($this->appointments_model->find($id)['start_datetime'] === $this->day(5, '11:00:00'),
             'Confirmed appointment was silently moved.');
@@ -421,6 +429,92 @@ class Baikal_acceptance extends EA_Controller
         $this->sync();
         $this->verify($this->appointments_model->get() === [], 'Deleted appointment reappeared.');
         $this->passed('EA deletion removes remote appointment and does not recreate it');
+        $this->notificationFlow($service, $customer);
+    }
+
+    /** Test real SMTP against isolated Mailpit, with a deterministic worker clock. */
+    private function notificationFlow(array $service, array $customer): void
+    {
+        $mail = new Client(['base_uri' => 'http://127.0.0.1:8025/', 'timeout' => 10]);
+        $messages = function () use ($mail): array {
+            return json_decode((string) $mail->get('api/v1/messages')->getBody(), true, 512, JSON_THROW_ON_ERROR)['messages'] ?? [];
+        };
+        $job = fn(int $id) => $this->db->get_where('appointment_notification_outbox', ['appointment_id' => $id])->row_array();
+        setting(['customer_notifications' => '1', 'company_email' => 'ea-ci@example.org',
+            'company_name' => 'EA CI']);
+        $id = Appointment_notification_outbox::withIntent('save', false, '', fn() => $this->appointments_model->save([
+            'start_datetime' => $this->day(25, '10:00:00'), 'end_datetime' => $this->day(25, '10:30:00'),
+            'id_users_provider' => $this->provider['id'], 'id_users_customer' => $customer['id'],
+            'id_services' => $service['id'], 'notes' => 'Notification fixture',
+        ]));
+        $this->verify($job($id)['state'] === 'waiting', 'Notification intent was not committed with the appointment.');
+        $this->sync();
+        $t = time();
+        $before = count($messages());
+        Appointment_notification_outbox::process($t);
+        Appointment_notification_outbox::process($t + 29);
+        $this->verify(count($messages()) === $before && $job($id)['state'] === 'verified',
+            'A message was sent before the verified delay.');
+        Appointment_notification_outbox::process($t + 30);
+        $first = $messages();
+        $this->verify($job($id)['state'] === 'sent' && count($first) > $before,
+            'No real SMTP delivery occurred for the verified appointment.');
+        $appointment = $this->appointments_model->find($id);
+        $customerMessage = null;
+        foreach ($first as $message) {
+            foreach ($message['To'] ?? [] as $recipient) {
+                if (strcasecmp($recipient['Address'] ?? '', $customer['email']) === 0) {
+                    $customerMessage = $message;
+                    break 2;
+                }
+            }
+        }
+        $this->verify($customerMessage !== null, 'No customer message in Mailpit.');
+        $body = json_decode((string) $mail->get('api/v1/message/' . $customerMessage['ID'])->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->verify(str_contains(($body['HTML'] ?? '') . ($body['Text'] ?? ''), 'booking/reschedule/' . $appointment['hash']),
+            'Customer management link missing from delivered email.');
+        $this->passed('Verified delay: no mail before 30 seconds; real SMTP email contains customer management link');
+
+        // Multiple edits coalesce; actual external overlap prevents the confirmation.
+        foreach (['11', '12'] as $hour) {
+            $appointment['start_datetime'] = $this->day(25, $hour . ':00:00');
+            $appointment['end_datetime'] = $this->day(25, $hour . ':30:00');
+            Appointment_notification_outbox::withIntent('save', true, '', fn() => $this->appointments_model->save($appointment));
+        }
+        $this->sync();
+        $this->put('notification-conflict.ics', $this->calendar('notification-conflict-ci',
+            $this->day(25, '12:00:00'), $this->day(25, '13:00:00')));
+        $this->sync(false, 'manual review');
+        Appointment_notification_outbox::process($t + 45);
+        $this->verify($job($id)['state'] === 'waiting' && count($messages()) === count($first),
+            'Conflicting appointment triggered an email.');
+        $this->remove('notification-conflict.ics');
+        $this->sync();
+        Appointment_notification_outbox::process($t + 60);
+        Appointment_notification_outbox::process($t + 89);
+        $this->verify(count($messages()) === count($first), 'A stale or early update was sent.');
+        Appointment_notification_outbox::process($t + 90);
+        $second = count($messages());
+        $this->verify($job($id)['state'] === 'sent' && $second > count($first),
+            'Latest verified update was not sent.');
+        Appointment_notification_outbox::process($t + 105);
+        $this->verify(count($messages()) === $second, 'Repeated worker execution duplicated the email.');
+        $this->passed('Coalesced updates stay unsent during real conflict, then deliver after a fresh verification');
+
+        $appointment = $this->appointments_model->find($id);
+        $uid = $appointment['id_caldav_calendar'];
+        Appointment_notification_outbox::withIntent('delete', true, 'CI cancellation', fn() => $this->appointments_model->delete($id));
+        Appointment_notification_outbox::process($t + 120);
+        $this->verify($job($id)['state'] === 'waiting' && count($messages()) === $second,
+            'Cancellation email preceded remote deletion.');
+        $this->sync();
+        $this->verify($this->caldav_sync->get_event_revision($this->provider, $uid) === null,
+            'Cancellation did not remove the owned mirror.');
+        Appointment_notification_outbox::process($t + 135);
+        Appointment_notification_outbox::process($t + 165);
+        $this->verify($job($id)['state'] === 'sent' && $job($id)['snapshot'] === null && count($messages()) > $second,
+            'Verified cancellation email not sent or retained sensitive snapshot.');
+        $this->passed('Cancellation email follows verified remote deletion; snapshot is removed after delivery');
     }
 
     private function recoverySetup(): void

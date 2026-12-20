@@ -572,7 +572,8 @@ class Booking extends EA_Controller
                 if (!$this->check_datetime_availability($appointment) || Caldav_journal::blocksBooking($provider, $appointment)) {
                     throw new RuntimeException(lang('requested_hour_is_unavailable'));
                 }
-                $appointment_id = $this->appointments_model->save($appointment);
+                $appointment_id = Appointment_notification_outbox::withIntent('save', $manage_mode, '',
+                    fn() => $this->appointments_model->save($appointment));
             } finally {
                 Caldav_journal::unlock();
             }

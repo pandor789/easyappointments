@@ -29,7 +29,7 @@ App.Pages.Calendar = (function () {
             const generation = ++requestGeneration;
             const providerId = $('#select-filter-item').val();
             const provider = (vars('available_providers') || []).find((item) => Number(item.id) === Number(providerId));
-            if (!provider || !Number(providerId)) {
+            if (!provider || !Number(providerId) || $('#select-filter-item option:selected').attr('type') !== 'provider') {
                 $conflicts.addClass('d-none');
                 return;
             }
@@ -58,7 +58,7 @@ App.Pages.Calendar = (function () {
                     $conflicts.toggleClass('d-none', conflicts.length === 0);
                 });
         }
-        $('#select-filter-item').on('change', refreshConflicts);
+        $('#select-filter-item').on('change caldav-conflicts-changed', refreshConflicts);
         refreshConflicts();
         window.setInterval(refreshConflicts, 15000);
 

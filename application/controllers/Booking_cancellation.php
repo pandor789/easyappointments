@@ -122,7 +122,8 @@ class Booking_cancellation extends EA_Controller
                 'time_format' => setting('time_format'),
             ];
 
-            $this->appointments_model->delete($appointment['id']);
+            Appointment_notification_outbox::withIntent('delete', true, $cancellation_reason,
+                fn() => $this->appointments_model->delete($appointment['id']));
 
             $this->synchronization->sync_appointment_deleted($appointment, $provider);
 

@@ -5,6 +5,8 @@
  * a DB transaction; a database advisory lock serializes sync and model writes.
  * No credentials or appointment descriptions are stored in the journal.
  */
+require_once APPPATH . 'libraries/Appointment_notification_outbox.php';
+
 class Caldav_journal
 {
     private static int $lockDepth = 0;
@@ -194,6 +196,7 @@ class Caldav_journal
                 }
             }
 
+            Appointment_notification_outbox::capture($before, $after);
             if (!$db->trans_status() || !$db->trans_commit()) {
                 throw new RuntimeException('Could not commit calendar transaction.');
             }
@@ -463,6 +466,9 @@ class Caldav_journal
             self::atomicRemote(function () use ($model, $local, $provider, $remote) {
                 $model->save($local);
                 self::ack($provider, $local, $remote['etag']);
+                if (!$local['is_unavailability']) {
+                    Appointment_notification_outbox::enqueue($local, 'save', true);
+                }
             });
         } finally {
             self::unlock();

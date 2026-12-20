@@ -453,7 +453,8 @@ class Calendar extends EA_Controller
 
                 $this->appointments_model->optional($appointment, $this->optional_appointment_fields);
 
-                $appointment['id'] = $this->appointments_model->save($appointment);
+                $appointment['id'] = $notify_users ? Appointment_notification_outbox::withIntent('save', $manage_mode, '',
+                    fn() => $this->appointments_model->save($appointment)) : $this->appointments_model->save($appointment);
             }
 
             if (empty($appointment['id'])) {
@@ -557,7 +558,12 @@ class Calendar extends EA_Controller
             ];
 
             // Delete appointment record from the database.
-            $this->appointments_model->delete($appointment_id);
+            if ($notify_users) {
+                Appointment_notification_outbox::withIntent('delete', true, $cancellation_reason,
+                    fn() => $this->appointments_model->delete($appointment_id));
+            } else {
+                $this->appointments_model->delete($appointment_id);
+            }
 
             if ($notify_users) {
                 $this->notifications->notify_appointment_deleted(

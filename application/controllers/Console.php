@@ -156,6 +156,21 @@ class Console extends EA_Controller
         }
     }
 
+    /** Execute the durable email worker frequently (e.g. every 15 seconds). */
+    public function appointment_notifications(): void
+    {
+        Appointment_notification_outbox::process();
+    }
+
+    /** Inspect email jobs without exposing customer data or cancellation reasons. */
+    public function appointment_notification_status(): void
+    {
+        $rows = $this->db->select('appointment_id,provider_id,kind,state,verified_at,updated_at')
+            ->where_in('state', ['waiting', 'verified', 'sending', 'uncertain'])
+            ->get('appointment_notification_outbox')->result_array();
+        response(json_encode($rows, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
+    }
+
     /** Show pending and conflicted journal rows for a provider (no credentials or event content). */
     public function caldav_journal(string $provider_id): void
     {

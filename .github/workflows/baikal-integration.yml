@@ -12,6 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
+      mailpit:
+        image: axllent/mailpit:v1.22.3
+        ports:
+          - 1025:1025
+          - 8025:8025
       mysql:
         image: mysql:8.0
         env:
@@ -63,6 +68,20 @@ jobs:
           sed -i "s/DB_HOST = 'mysql'/DB_HOST = '127.0.0.1'/; s/DB_NAME = 'easyappointments'/DB_NAME = 'ea_baikal_test'/; s/DB_USERNAME = 'user'/DB_USERNAME = 'ea_ci'/; s/DB_PASSWORD = 'password'/DB_PASSWORD = 'disposable-ea-password'/" config.php
           mkdir -p storage/{cache,logs,sessions,uploads,backups}
           php index.php console install
+          cat >> application/config/email.php <<'EOF'
+          $config['protocol'] = 'smtp';
+          $config['smtp_host'] = '127.0.0.1';
+          $config['smtp_port'] = 1025;
+          $config['smtp_auth'] = false;
+          $config['smtp_crypto'] = '';
+          $config['from_address'] = 'ea-ci@example.org';
+          $config['from_name'] = 'EA CI';
+          $config['reply_to'] = 'ea-ci@example.org';
+          EOF
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:8025/api/v1/messages >/dev/null; then break; fi
+            sleep 1
+          done
 
       - name: Run real Baikal bidirectional acceptance scenarios
         run: |
