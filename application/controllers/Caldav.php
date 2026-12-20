@@ -16,6 +16,7 @@ use GuzzleHttp\Exception\RequestException;
 use Jsvrcek\ICS\Exception\CalendarEventException;
 
 require_once APPPATH . 'libraries/Calendar_sync_policy.php';
+require_once APPPATH . 'libraries/Caldav_journal.php';
 
 /**
  * Caldav controller.
@@ -47,6 +48,7 @@ class Caldav extends EA_Controller
      */
     public function connect_to_server(): void
     {
+        $locked = false;
         try {
             method('post');
 
@@ -66,7 +68,17 @@ class Caldav extends EA_Controller
             $caldav_username = request('caldav_username');
             $caldav_password = request('caldav_password');
 
+            Caldav_journal::lock();
+            $locked = true;
             $provider = $this->providers_model->find($provider_id);
+
+            if (!empty($provider['settings']['caldav_sync']) &&
+                Caldav_journal::source($provider['settings']) !== Caldav_journal::source([
+                    'caldav_url' => $caldav_url, 'caldav_username' => $caldav_username,
+                ])) {
+                Caldav_journal::assertNoUnsettled($provider);
+                throw new InvalidArgumentException('Disable the current CalDAV source before connecting another calendar.');
+            }
 
             // The administrator confirmed the host of a server that sits on a private network, so allow it for this
             // request, otherwise the private address check rejects it again before the connection can be tested.
@@ -117,6 +129,10 @@ class Caldav extends EA_Controller
             ]);
         } catch (Throwable $e) {
             json_exception($e);
+        } finally {
+            if ($locked) {
+                Caldav_journal::unlock();
+            }
         }
     }
 
@@ -133,6 +149,7 @@ class Caldav extends EA_Controller
      */
     public static function sync(string $provider_id): void
     {
+        $locked = false;
         try {
             /** @var EA_Controller $CI */
             $CI = get_instance();
@@ -163,6 +180,8 @@ class Caldav extends EA_Controller
                 return;
             }
 
+            Caldav_journal::lock();
+            $locked = true;
             $provider = $CI->providers_model->find($provider_id);
 
             // Check whether the selected provider has the CalDAV Sync enabled.
@@ -192,15 +211,19 @@ class Caldav extends EA_Controller
                 'id_users_provider' => $provider['id'],
             ];
 
-            $appointments = $CI->appointments_model->get($where);
+            // Validate the complete remote snapshot before delivering any outbox operation.
+            try {
+                $caldav_events = $CI->caldav_sync->get_sync_events($provider, $start_date_time, $end_date_time);
+            } catch (Throwable $e) {
+                Caldav_journal::deferDue($provider);
+                throw $e;
+            }
 
-            $unavailabilities = $CI->unavailabilities_model->get($where);
-
-            $local_events = [...$appointments, ...$unavailabilities];
-
-            // Validate the entire remote snapshot before modifying either calendar. A missing
-            // collection, malformed resource or failed REPORT must not erase availability data.
+            // Includes tombstones and events outside the ordinary sync window.
+            Caldav_journal::flush($provider, null, false);
+            // Refresh both sides after delivery, so deleted resources cannot be reimported from a stale REPORT.
             $caldav_events = $CI->caldav_sync->get_sync_events($provider, $start_date_time, $end_date_time);
+            $local_events = [...$CI->appointments_model->get($where), ...$CI->unavailabilities_model->get($where)];
             $review_count = 0;
             $legacy_recurring_ids = [];
             $ignore_remote_ids = [];
@@ -222,28 +245,30 @@ class Caldav extends EA_Controller
                     $events_model = $CI->unavailabilities_model;
                 }
 
+                $journal = Caldav_journal::row($provider, (int) $local_event['id']);
+                if ($journal && $journal['state'] === 'pending') {
+                    continue; // Outbox owns this record until the retry succeeds.
+                }
+                if ($journal && $journal['state'] === 'conflict' && $journal['action'] !== 'review') {
+                    continue; // Do not receive over a conflicting local change.
+                }
+                if ($journal && $journal['local_hash'] && $journal['local_hash'] !== Caldav_journal::localHash($local_event)) {
+                    Caldav_journal::queue($provider, $local_event);
+                    continue;
+                }
                 if (!$local_event['id_caldav_calendar']) {
-                    if (!$local_event['is_unavailability']) {
-                        $caldav_event_id = $CI->caldav_sync->save_appointment(
-                            $local_event,
-                            $service,
-                            $provider,
-                            $customer,
-                        );
-                    } else {
-                        $caldav_event_id = $CI->caldav_sync->save_unavailability($local_event, $provider);
-                    }
-
-                    $local_event['id_caldav_calendar'] = $caldav_event_id;
-
-                    $events_model->save($local_event); // Save the CalDAV Calendar ID.
-
+                    // Legacy unmapped records discovered after upgrading are journaled before any network write.
+                    Caldav_journal::queue($provider, $local_event);
+                    Caldav_journal::flush($provider, (int) $local_event['id'], false);
+                    continue;
+                }
+                if (!$journal && Caldav_journal::foreignMapping($provider, $local_event)) {
+                    Caldav_journal::review($provider, $local_event, 'calendar_source_changed');
                     continue;
                 }
 
-                // Appointment is synced with CalDAV Calendar.
-
-                $caldav_event = $CI->caldav_sync->get_event($provider, $local_event['id_caldav_calendar']);
+                $revision = $CI->caldav_sync->get_event_revision($provider, $local_event['id_caldav_calendar']);
+                $caldav_event = $revision['event'] ?? null;
 
                 $action = Calendar_sync_policy::remote_availability_action(
                     (bool) $local_event['is_unavailability'],
@@ -252,6 +277,7 @@ class Caldav extends EA_Controller
 
                 if ($action === Calendar_sync_policy::REVIEW) {
                     // A client appointment is a business record: do not silently cancel it.
+                    Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
                     $review_count++;
                     log_message(
                         'error',
@@ -263,7 +289,10 @@ class Caldav extends EA_Controller
 
                 if ($action === Calendar_sync_policy::REMOVE_BUSY) {
                     // Only a confirmed cancellation, deletion or free flag may release a blocked period.
-                    $events_model->delete($local_event['id']);
+                    Caldav_journal::atomicRemote(function () use ($events_model, $local_event, $provider) {
+                        $events_model->delete($local_event['id']);
+                        Caldav_journal::forget($provider, (int) $local_event['id']);
+                    });
                     $ignore_remote_ids[(string) $local_event['id_caldav_calendar']] = true;
                     continue;
                 }
@@ -274,6 +303,7 @@ class Caldav extends EA_Controller
                     if ($local_event['is_unavailability']) {
                         $legacy_recurring_ids[] = (int) $local_event['id'];
                     } else {
+                        Caldav_journal::review($provider, $local_event, 'remote_recurring_appointment');
                         $review_count++;
                         log_message('error', 'CalDAV sync: recurring client appointment requires manual review.');
                     }
@@ -291,6 +321,11 @@ class Caldav extends EA_Controller
                     $local_event['start_datetime'] !== $caldav_event['start_datetime'] ||
                     $local_event['end_datetime'] !== $caldav_event['end_datetime'];
 
+                if ((!$journal || !$journal['remote_etag']) && $time_changed) {
+                    Caldav_journal::review($provider, $local_event, 'unverified_legacy_mapping');
+                    continue;
+                }
+
                 if (
                     $time_changed &&
                     !$local_event['is_unavailability'] &&
@@ -301,6 +336,7 @@ class Caldav extends EA_Controller
                         (int) $local_event['id'],
                     )
                 ) {
+                    Caldav_journal::review($provider, $local_event, 'remote_time_conflict');
                     $review_count++;
                     log_message(
                         'error',
@@ -320,7 +356,12 @@ class Caldav extends EA_Controller
                     }
 
                     // Validation and database failures now propagate rather than triggering deletion.
-                    $events_model->save($local_event);
+                    Caldav_journal::atomicRemote(function () use ($events_model, $local_event, $provider, $revision) {
+                        $events_model->save($local_event);
+                        Caldav_journal::ack($provider, $local_event, $revision['etag']);
+                    });
+                } else {
+                    Caldav_journal::ack($provider, $local_event, $revision['etag']);
                 }
             }
 
@@ -338,12 +379,14 @@ class Caldav extends EA_Controller
                 );
 
                 foreach ($legacy_recurring_ids as $legacy_id) {
-                    $CI->unavailabilities_model->delete($legacy_id);
+                    Caldav_journal::withoutCapture(fn() => $CI->unavailabilities_model->delete($legacy_id));
+                    Caldav_journal::forget($provider, $legacy_id);
                 }
 
                 foreach ($caldav_events as $caldav_event) {
                     if (
                         isset($ignore_remote_ids[$caldav_event['id']]) ||
+                        Caldav_journal::blocksImport($provider, $caldav_event['id']) ||
                         $caldav_event['status'] === 'CANCELLED' ||
                         strcasecmp($caldav_event['transparency'] ?? 'OPAQUE', 'TRANSPARENT') === 0 ||
                         $caldav_event['start_datetime'] === $caldav_event['end_datetime']
@@ -380,18 +423,20 @@ class Caldav extends EA_Controller
 
                     if ($matching_unavailability) {
                         $matching_unavailability['id_caldav_calendar'] = $caldav_event['id'];
-                        $CI->unavailabilities_model->save($matching_unavailability);
+                        Caldav_journal::withoutCapture(fn() => $CI->unavailabilities_model->save($matching_unavailability));
+                        Caldav_journal::ackImport($provider, $matching_unavailability, $caldav_event);
                         continue;
                     }
 
-                    $CI->unavailabilities_model->save([
+                    $imported_id = Caldav_journal::withoutCapture(fn() => $CI->unavailabilities_model->save([
                         'start_datetime' => $caldav_event['start_datetime'],
                         'end_datetime' => $caldav_event['end_datetime'],
                         'location' => $caldav_event['location'],
                         'notes' => $notes,
                         'id_users_provider' => $provider_id,
                         'id_caldav_calendar' => $caldav_event['id'],
-                    ]);
+                    ]));
+                    Caldav_journal::ackImport($provider, $CI->unavailabilities_model->find($imported_id), $caldav_event);
                 }
 
                 if (!$CI->db->trans_status() || !$CI->db->trans_commit()) {
@@ -402,15 +447,24 @@ class Caldav extends EA_Controller
                 throw $e;
             }
 
+            $journal_entries = Caldav_journal::entries($provider);
+            $review_count = count(array_filter($journal_entries, fn($row) => $row['state'] === 'conflict'));
+            $pending_count = count(array_filter($journal_entries, fn($row) => $row['state'] === 'pending'));
             if ($review_count > 0) {
                 json_response([
                     'success' => false,
                     'message' => 'CalDAV Sync: ' . $review_count .
-                        ' appointment(s) require manual review; local client appointments were preserved.',
+                        ' record(s) require manual review; conflicting changes were preserved.',
+                    'pending' => $pending_count,
+                    'conflicts' => $review_count,
                 ], 409);
                 return;
             }
 
+            if ($pending_count > 0) {
+                json_response(['success' => false, 'message' => 'CalDAV Sync: pending automatic retry.', 'pending' => $pending_count], 503);
+                return;
+            }
             json_response([
                 'success' => true,
             ]);
@@ -465,6 +519,10 @@ class Caldav extends EA_Controller
             // "CalDAV Sync" label (untranslated, so the user knows the failure comes
             // from the calendar synchronization and not from Easy!Appointments itself).
             json_exception(new RuntimeException('CalDAV Sync: ' . $e->getMessage(), $e->getCode(), $e));
+        } finally {
+            if ($locked) {
+                Caldav_journal::unlock();
+            }
         }
     }
 
@@ -477,6 +535,7 @@ class Caldav extends EA_Controller
      */
     public function disable_provider_sync(): void
     {
+        $locked = false;
         try {
             method('post');
 
@@ -492,8 +551,11 @@ class Caldav extends EA_Controller
                 throw new RuntimeException('You do not have the required permissions for this task.');
             }
 
+            Caldav_journal::lock();
+            $locked = true;
             $provider = $this->providers_model->find($provider_id);
 
+            Caldav_journal::assertNoUnsettled($provider);
             $provider['settings']['caldav_sync'] = false;
             $provider['settings']['caldav_url'] = null;
             $provider['settings']['caldav_username'] = null;
@@ -508,6 +570,10 @@ class Caldav extends EA_Controller
             ]);
         } catch (Throwable $e) {
             json_exception($e);
+        } finally {
+            if ($locked) {
+                Caldav_journal::unlock();
+            }
         }
     }
 }

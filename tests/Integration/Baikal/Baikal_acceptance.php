@@ -317,6 +317,63 @@ class Baikal_acceptance extends EA_Controller
         $this->checkBusy('multiday-ci', $this->day(10, '13:00:00'), $this->day(12, '13:00:00'));
         $this->passed('Real Baikal rejects stale conditional PUT and DELETE');
 
+        // A local and remote edit between synchronization cycles must never silently win.
+        $appointment = $this->appointments_model->find($id);
+        $appointment['start_datetime'] = $this->day(5, '09:00:00');
+        $appointment['end_datetime'] = $this->day(5, '09:30:00');
+        $this->appointments_model->save($appointment);
+        $this->move($href, $this->day(5, '11:00:00'), $this->day(5, '11:30:00'));
+        $this->sync(false, 'manual review');
+        $state = Caldav_journal::row($this->provider, $id);
+        $this->verify($state['state'] === 'conflict' && $state['action'] === 'save', 'Simultaneous edits were not persisted as a conflict.');
+        $this->verify($this->appointments_model->find($id)['start_datetime'] === $this->day(5, '09:00:00') &&
+            $this->caldav_sync->get_event($this->provider, $uid)['start_datetime'] === $this->day(5, '11:00:00'),
+            'One side of the conflict was overwritten.');
+        $this->sync(false, 'manual review');
+        $this->load->library('availability');
+        $this->verify(Caldav_journal::hasUnsettled($this->provider) &&
+            $this->availability->get_available_hours($this->today->modify('+5 days')->format('Y-m-d'), $service, $this->provider) === [],
+            'Conflicted provider still offers new public booking slots.');
+        Caldav_journal::resolve($this->provider, $id, 'remote');
+        $this->sync();
+        $this->verify($this->appointments_model->find($id)['start_datetime'] === $this->day(5, '11:00:00') &&
+            Caldav_journal::row($this->provider, $id)['state'] === 'clean', 'Choosing remote did not resolve conflict.');
+        $this->passed('Concurrent local and remote edits persist, block public booking, and resolve explicitly');
+
+        $appointment = $this->appointments_model->find($id);
+        $appointment['start_datetime'] = $this->day(5, '15:00:00');
+        $appointment['end_datetime'] = $this->day(5, '15:30:00');
+        $this->appointments_model->save($appointment);
+        $this->move($href, $this->day(5, '16:00:00'), $this->day(5, '16:30:00'));
+        $this->sync(false, 'manual review');
+        Caldav_journal::resolve($this->provider, $id, 'local');
+        $this->sync();
+        $this->verify($this->caldav_sync->get_event($this->provider, $uid)['start_datetime'] === $this->day(5, '15:00:00') &&
+            Caldav_journal::row($this->provider, $id)['state'] === 'clean', 'Choosing local did not resolve conflict.');
+        $this->passed('Explicit local resolution writes against the selected current remote ETag');
+
+        // A local cancellation conflicting with a newer Baikal revision must preserve the remote resource.
+        $deleteId = $this->appointments_model->save([
+            'start_datetime' => $this->day(16, '10:00:00'), 'end_datetime' => $this->day(16, '10:30:00'),
+            'id_users_provider' => $this->provider['id'], 'id_users_customer' => $customer['id'],
+            'id_services' => $service['id'], 'notes' => 'CI delete conflict',
+        ]);
+        $this->sync();
+        $toDelete = $this->appointments_model->find($deleteId);
+        $deleteUid = $toDelete['id_caldav_calendar'];
+        $this->move(rawurlencode($deleteUid) . '.ics', $this->day(16, '11:00:00'), $this->day(16, '11:30:00'));
+        $this->appointments_model->delete($deleteId);
+        $this->synchronization->sync_appointment_deleted($toDelete, $this->provider);
+        $this->sync(false, 'manual review');
+        $this->verify(Caldav_journal::row($this->provider, $deleteId)['state'] === 'conflict' &&
+            $this->caldav_sync->get_event($this->provider, $deleteUid) !== null && $this->busy($deleteUid) === [],
+            'Conflicted tombstone lost a remote event or reimported a cancelled appointment.');
+        Caldav_journal::resolve($this->provider, $deleteId, 'local');
+        $this->sync();
+        $this->verify($this->caldav_sync->get_event($this->provider, $deleteUid) === null &&
+            Caldav_journal::row($this->provider, $deleteId)['state'] === 'deleted', 'Explicit deletion resolution failed.');
+        $this->passed('Conflicting deletion retains tombstone and remote event until explicit resolution');
+
         // Remote client appointment cancellation and disappearance never delete the local business record.
         $remote = $this->remote->get($href);
         $cancelled = Reader::read((string) $remote->getBody());
@@ -336,12 +393,102 @@ class Baikal_acceptance extends EA_Controller
             'Could not restore isolated event.');
         $this->sync();
         $appointment = $this->appointments_model->find($id);
-        $this->synchronization->sync_appointment_deleted($appointment, $this->provider);
         $this->appointments_model->delete($id);
+        $this->synchronization->sync_appointment_deleted($appointment, $this->provider);
         $this->verify($this->remote->get($href, ['http_errors' => false])->getStatusCode() === 404,
             'EA deletion hook did not delete remote appointment.');
         $this->sync();
         $this->verify($this->appointments_model->get() === [], 'Deleted appointment reappeared.');
         $this->passed('EA deletion removes remote appointment and does not recreate it');
     }
+
+    private function recoverySetup(): void
+    {
+        $this->today = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
+        $this->provider = $this->providers_model->get()[0];
+        $this->remote = new Client(['base_uri' => self::URL, 'auth' => [self::USER, self::PASSWORD]]);
+    }
+
+    private function recoveryRecords(): array
+    {
+        $records = $this->appointments_model->get(null, null, null, 'id ASC');
+        $this->verify(count($records) === 2, 'Expected exactly two recovery records.');
+        return $records;
+    }
+
+    public function recovery_prepare(): void
+    {
+        try {
+            $this->recoverySetup();
+            $customer = $this->customers_model->get()[0];
+            $service = $this->services_model->get()[0];
+            foreach ([20, 21] as $day) {
+                $this->appointments_model->save([
+                    'start_datetime' => $this->day($day, '10:00:00'), 'end_datetime' => $this->day($day, '10:30:00'),
+                    'id_users_provider' => $this->provider['id'], 'id_users_customer' => $customer['id'],
+                    'id_services' => $service['id'], 'notes' => 'Recovery fixture',
+                ]);
+            }
+            $this->sync();
+            $this->recoveryRecords();
+            fwrite(STDERR, "RECOVERY PREPARED\n");
+            exit(0);
+        } catch (Throwable $e) { fwrite(STDERR, (string) $e . "\n"); exit(1); }
+    }
+
+    public function recovery_offline(): void
+    {
+        try {
+            $this->recoverySetup();
+            [$edit, $delete] = $this->recoveryRecords();
+            $edit['start_datetime'] = $this->day(20, '14:00:00');
+            $edit['end_datetime'] = $this->day(20, '14:30:00');
+            $this->appointments_model->save($edit);
+            $this->synchronization->sync_appointment_saved($edit, $this->services_model->get()[0], $this->provider,
+                $this->customers_model->get()[0], []);
+            $this->appointments_model->delete($delete['id']);
+            $this->synchronization->sync_appointment_deleted($delete, $this->provider);
+            // A brand new record committed without calling the synchronization hook must likewise be recovered.
+            $this->appointments_model->save([
+                'start_datetime' => $this->day(22, '10:00:00'), 'end_datetime' => $this->day(22, '10:30:00'),
+                'id_users_provider' => $this->provider['id'], 'id_users_customer' => $this->customers_model->get()[0]['id'],
+                'id_services' => $this->services_model->get()[0]['id'], 'notes' => 'Offline create',
+            ]);
+            $rows = array_values(array_filter(Caldav_journal::entries($this->provider), fn($r) => $r['state'] === 'pending'));
+            $this->verify(count($rows) === 3 && count(array_filter($rows, fn($r) => $r['action'] === 'delete')) === 1,
+                'Save/create/delete intents were not durably recorded.');
+            foreach ($rows as $row) {
+                if ($row['appointment_id'] == $edit['id'] || $row['appointment_id'] == $delete['id']) {
+                    $this->verify((int) $row['attempts'] === 1 && $row['retry_at'] > gmdate('Y-m-d H:i:s'), 'No retry backoff persisted.');
+                }
+            }
+            fwrite(STDERR, "RECOVERY OFFLINE PERSISTED\n");
+            exit(0);
+        } catch (Throwable $e) { fwrite(STDERR, (string) $e . "\n"); exit(1); }
+    }
+
+    public function recovery_check(): void
+    {
+        try {
+            $this->recoverySetup();
+            $rows = Caldav_journal::entries($this->provider);
+            $this->verify(!Caldav_journal::hasUnsettled($this->provider), 'Retry did not clear the journal.');
+            [$edited, $created] = $this->recoveryRecords();
+            $this->verify($edited['start_datetime'] === $this->day(20, '14:00:00') &&
+                $this->caldav_sync->get_event($this->provider, $edited['id_caldav_calendar'])['start_datetime'] === $edited['start_datetime'],
+                'Recovering the queued update failed.');
+            $this->verify(!empty($created['id_caldav_calendar']) &&
+                $this->caldav_sync->get_event($this->provider, $created['id_caldav_calendar'])['start_datetime'] === $created['start_datetime'],
+                'Recovering the queued create failed.');
+            $deleted = array_values(array_filter($rows, fn($r) => $r['state'] === 'deleted' &&
+                $r['appointment_id'] == $edited['id'] + 1));
+            $this->verify(count($deleted) === 1 && $this->caldav_sync->get_event($this->provider, $deleted[0]['uid']) === null &&
+                $this->busy($deleted[0]['uid']) === [], 'Recovering the queued deletion failed.');
+            $this->sync();
+            $this->recoveryRecords();
+            fwrite(STDERR, "RECOVERY PASSED\n");
+            exit(0);
+        } catch (Throwable $e) { fwrite(STDERR, (string) $e . "\n"); exit(1); }
+    }
+
 }

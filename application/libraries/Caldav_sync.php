@@ -31,8 +31,17 @@ use Sabre\VObject\Reader;
  *
  * @package Libraries
  */
+class Caldav_revision_conflict extends RuntimeException {}
+
 class Caldav_sync
 {
+    private ?string $last_write_etag = null;
+
+    public function last_write_etag(): ?string
+    {
+        return $this->last_write_etag;
+    }
+
     /**
      * Host that the administrator confirmed for the current request, before it is stored.
      */
@@ -75,12 +84,12 @@ class Caldav_sync
      *
      * @throws CalendarEventException If there's an issue generating the ICS file.
      */
-    public function save_appointment(array $appointment, array $service, array $provider, array $customer): ?string
+    public function save_appointment(array $appointment, array $service, array $provider, array $customer, ?string $expected_etag = null): ?string
     {
         try {
             $ics_file = $this->get_appointment_ics_file($appointment, $service, $provider, $customer);
 
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
 
             $caldav_event_id =
                 $appointment['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($appointment['id']);
@@ -92,6 +101,7 @@ class Caldav_sync
                 $ics_file,
                 !empty($appointment['id_caldav_calendar']),
                 new DateTimeZone($provider['timezone']),
+                $expected_etag,
             );
 
             return $caldav_event_id;
@@ -113,7 +123,7 @@ class Caldav_sync
      *
      * @throws CalendarEventException If there's an issue generating the ICS file.
      */
-    public function save_unavailability(array $unavailability, array $provider): ?string
+    public function save_unavailability(array $unavailability, array $provider, ?string $expected_etag = null): ?string
     {
         try {
             if (str_contains((string) $unavailability['id_caldav_calendar'], '-RECURRENCE-')) {
@@ -122,7 +132,7 @@ class Caldav_sync
 
             $ics_file = $this->get_unavailability_ics_file($unavailability, $provider);
 
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
 
             $caldav_event_id =
                 $unavailability['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($unavailability['id']);
@@ -134,6 +144,7 @@ class Caldav_sync
                 $ics_file,
                 !empty($unavailability['id_caldav_calendar']),
                 new DateTimeZone($provider['timezone']),
+                $expected_etag,
             );
 
             return $caldav_event_id;
@@ -151,27 +162,31 @@ class Caldav_sync
      * @param array $provider Provider data.
      * @param string $caldav_event_id The Caldav Calendar event ID to be removed.
      */
-    public function delete_event(array $provider, string $caldav_event_id): void
+    public function delete_event(array $provider, string $caldav_event_id, ?string $expected_etag = null): void
     {
         if (str_contains($caldav_event_id, '-RECURRENCE-')) {
             throw new RuntimeException('An occurrence of a recurring CalDAV event cannot be deleted independently.');
         }
 
         try {
-            $client = $this->get_http_client_by_provider_id($provider['id']);
-            $this->delete_event_resource($client, $provider['settings']['caldav_url'], $caldav_event_id);
+            $client = $this->get_http_client_for_provider($provider);
+            $this->delete_event_resource($client, $provider['settings']['caldav_url'], $caldav_event_id, $expected_etag);
         } catch (GuzzleException $e) {
             $this->handle_guzzle_exception($e, 'Failed to delete CalDAV event');
             throw $e;
         }
     }
 
-    private function delete_event_resource(Client $client, string $calendar_url, string $uid): void
+    private function delete_event_resource(Client $client, string $calendar_url, string $uid, ?string $expected_etag = null): void
     {
         $resource = $this->read_event_resource($client, $calendar_url, $uid);
 
         if ($resource === null) {
             return; // A successful UID lookup confirmed that the event is already gone.
+        }
+
+        if ($expected_etag !== null && $resource['etag'] !== $expected_etag) {
+            throw new Caldav_revision_conflict('Remote revision changed before deletion.');
         }
 
         // Do not delete a resource that changed between the read and the deletion.
@@ -196,7 +211,7 @@ class Caldav_sync
     public function get_event(array $provider, string $caldav_event_id): ?array
     {
         try {
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
             $resource = $this->read_event_resource($client, $provider['settings']['caldav_url'], $caldav_event_id);
 
             if ($resource === null) {
@@ -211,6 +226,24 @@ class Caldav_sync
             $this->handle_guzzle_exception($e, 'Failed to get CalDAV event');
             throw $e;
         }
+    }
+
+    /** Read the actual server revision; absence is valid only on a readable calendar. */
+    public function get_event_revision(array $provider, string $uid): ?array
+    {
+        $client = $this->get_http_client_for_provider($provider);
+        $this->assert_caldav_calendar_collection($client);
+        $resource = $this->read_event_resource($client, $provider['settings']['caldav_url'], $uid);
+        if ($resource === null) {
+            return null;
+        }
+        if (!$resource['etag']) {
+            throw new RuntimeException('Calendar resource is missing an ETag.');
+        }
+        return [
+            'etag' => $resource['etag'],
+            'event' => $this->convert_caldav_event_to_array_event($resource['event'], new DateTimeZone($provider['timezone'])),
+        ];
     }
 
     /**
@@ -271,7 +304,7 @@ class Caldav_sync
     public function get_sync_events(array $provider, string $start_date_time, string $end_date_time): array
     {
         try {
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
             $timezone = new DateTimeZone($provider['timezone']);
             // Some CalDAV servers can return an empty REPORT at a parent collection.
             // Verify that this is the specific readable calendar before accepting an empty snapshot.
@@ -793,12 +826,11 @@ class Caldav_sync
     /**
      * @throws GuzzleException
      */
-    private function get_http_client_by_provider_id(int $provider_id): Client
+    private function get_http_client_for_provider(array $provider): Client
     {
-        $provider = $this->CI->providers_model->find($provider_id);
 
         if (!$provider['settings']['caldav_sync']) {
-            throw new RuntimeException('The selected provider does not have the CalDAV sync enabled: ' . $provider_id);
+            throw new RuntimeException('The selected provider does not have the CalDAV sync enabled: ' . $provider['id']);
         }
 
         $caldav_url = $provider['settings']['caldav_url'];
@@ -820,7 +852,9 @@ class Caldav_sync
         string $ics_contents,
         bool $already_synced,
         DateTimeZone $timezone,
+        ?string $expected_etag = null,
     ): void {
+        $this->last_write_etag = null;
         $headers = ['Content-Type' => 'text/calendar'];
 
         if ($already_synced) {
@@ -830,6 +864,9 @@ class Caldav_sync
                 throw new RuntimeException('Cannot update a missing, unversioned or recurring CalDAV event.');
             }
 
+            if ($expected_etag !== null && $resource['etag'] !== $expected_etag) {
+                throw new Caldav_revision_conflict('Remote revision changed before update.');
+            }
             $uri = $resource['uri'];
             $headers['If-Match'] = $resource['etag'];
         } else {
@@ -838,7 +875,8 @@ class Caldav_sync
         }
 
         try {
-            $client->request('PUT', $uri, ['headers' => $headers, 'body' => $ics_contents]);
+            $response = $client->request('PUT', $uri, ['headers' => $headers, 'body' => $ics_contents]);
+            $this->last_write_etag = $response->getHeaderLine('ETag') ?: null;
         } catch (RequestException $e) {
             if ($already_synced || !$e->hasResponse() || $e->getResponse()->getStatusCode() !== 412) {
                 throw $e;
@@ -857,6 +895,7 @@ class Caldav_sync
             ) {
                 throw $e;
             }
+            $this->last_write_etag = $resource['etag'] ?: null;
         }
     }
 

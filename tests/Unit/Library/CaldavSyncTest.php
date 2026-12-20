@@ -531,6 +531,35 @@ class CaldavSyncTest extends TestCase
         $this->assertSame('"v1"', $handler->getLastRequest()->getHeaderLine('If-Match'));
     }
 
+    public function testUpdateRejectsARevisionChangedSinceLastCommonSync(): void
+    {
+        $handler = new MockHandler([new Response(200, ['ETag' => '"new"'], $this->ics()), new Response(204)]);
+        try {
+            $this->invoke_caldav_sync_method('put_event', [
+                $this->caldav_client($handler), 'https://example.org/dav.php/calendars/testuser/default/',
+                'remote-uid', $this->ics(), true, new DateTimeZone('Europe/Paris'), '"old"',
+            ]);
+            $this->fail('A stale common revision must not authorize a write.');
+        } catch (\Caldav_revision_conflict) {
+            $this->assertSame('GET', $handler->getLastRequest()->getMethod());
+            $this->assertCount(1, $handler);
+        }
+    }
+
+    public function testDeleteRejectsARevisionChangedSinceLastCommonSync(): void
+    {
+        $handler = new MockHandler([new Response(200, ['ETag' => '"new"'], $this->ics()), new Response(204)]);
+        try {
+            $this->invoke_caldav_sync_method('delete_event_resource', [
+                $this->caldav_client($handler), 'https://example.org/dav.php/calendars/testuser/default/', 'remote-uid', '"old"',
+            ]);
+            $this->fail('A stale common revision must not authorize deletion.');
+        } catch (\Caldav_revision_conflict) {
+            $this->assertSame('GET', $handler->getLastRequest()->getMethod());
+            $this->assertCount(1, $handler);
+        }
+    }
+
     public function testExistingEventWithNoEtagIsNotOverwritten()
     {
         $handler = new MockHandler([new Response(200, [], $this->ics())]);

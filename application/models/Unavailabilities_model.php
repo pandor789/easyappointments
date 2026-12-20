@@ -16,6 +16,8 @@
  *
  * @package Models
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Unavailabilities_model extends EA_Model
 {
     /**
@@ -57,13 +59,14 @@ class Unavailabilities_model extends EA_Model
      */
     public function save(array $unavailability): int
     {
-        $this->validate($unavailability);
-
-        if (empty($unavailability['id'])) {
-            return $this->insert($unavailability);
-        } else {
-            return $this->update($unavailability);
-        }
+        return Caldav_journal::localWrite(
+            !empty($unavailability['id']) ? (int) $unavailability['id'] : null,
+            (int) ($unavailability['id_users_provider'] ?? 0),
+            function () use ($unavailability): int {
+                $this->validate($unavailability);
+                return empty($unavailability['id']) ? $this->insert($unavailability) : $this->update($unavailability);
+            },
+        );
     }
 
     /**
@@ -229,7 +232,12 @@ class Unavailabilities_model extends EA_Model
      */
     public function delete(int $unavailability_id): void
     {
-        $this->db->delete('appointments', ['id' => $unavailability_id, 'is_unavailability' => true]);
+        Caldav_journal::localWrite($unavailability_id, null, function () use ($unavailability_id) {
+            if (!$this->db->delete('appointments', ['id' => $unavailability_id, 'is_unavailability' => true])) {
+                throw new RuntimeException('Could not delete the calendar record.');
+            }
+            return null;
+        });
     }
 
     /**

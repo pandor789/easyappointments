@@ -1,0 +1,551 @@
+<?php defined('BASEPATH') or exit('No direct script access allowed');
+
+/**
+ * Single-source CalDAV journal. Local model writes and their outbox records share
+ * a DB transaction; a database advisory lock serializes sync and model writes.
+ * No credentials or appointment descriptions are stored in the journal.
+ */
+class Caldav_journal
+{
+    private static int $lockDepth = 0;
+    private static int $internalDepth = 0;
+
+    private static function db(): object
+    {
+        return get_instance()->db;
+    }
+
+    public static function lock(): void
+    {
+        if (self::$lockDepth) {
+            self::$lockDepth++;
+            return;
+        }
+        $db = self::db();
+        $name = 'ea-caldav-' . substr(hash('sha256', $db->database . ':' . $db->dbprefix), 0, 40);
+        $row = $db->query('SELECT GET_LOCK(?, 10) AS acquired', [$name])->row_array();
+        if ((int) ($row['acquired'] ?? 0) !== 1) {
+            throw new RuntimeException('Calendar synchronization is busy; please retry.');
+        }
+        self::$lockDepth = 1;
+    }
+
+    public static function unlock(): void
+    {
+        if (self::$lockDepth <= 0 || --self::$lockDepth > 0) {
+            return;
+        }
+        $db = self::db();
+        $name = 'ea-caldav-' . substr(hash('sha256', $db->database . ':' . $db->dbprefix), 0, 40);
+        $db->query('SELECT RELEASE_LOCK(?)', [$name]);
+    }
+
+    public static function withoutCapture(callable $fn): mixed
+    {
+        self::$internalDepth++;
+        try {
+            return $fn();
+        } finally {
+            self::$internalDepth--;
+        }
+    }
+
+    private static function local(int $id): ?array
+    {
+        return self::db()->get_where('appointments', ['id' => $id])->row_array() ?: null;
+    }
+
+    private static function settings(int $providerId): ?array
+    {
+        $settings = self::db()->get_where('user_settings', ['id_users' => $providerId])->row_array();
+        return filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN) ? $settings : null;
+    }
+
+    public static function source(array $settings): string
+    {
+        // Password changes do not create a new source. URL/account changes do.
+        return hash('sha256', rtrim((string) $settings['caldav_url'], '/') . "\n" . $settings['caldav_username']);
+    }
+
+    public static function localHash(array $row): string
+    {
+        $fields = ['start_datetime', 'end_datetime', 'notes', 'location', 'meeting_link',
+            'status', 'is_unavailability', 'id_services', 'id_users_customer', 'id_users_provider'];
+        $values = [];
+        foreach ($fields as $field) {
+            $values[$field] = $field === 'is_unavailability' ? (int) (bool) ($row[$field] ?? false) : (string) ($row[$field] ?? '');
+        }
+        return hash('sha256', json_encode($values, JSON_THROW_ON_ERROR));
+    }
+
+    public static function retryDelay(int $attempts): int
+    {
+        return min(3600, 30 * (2 ** min(7, max(0, $attempts - 1))));
+    }
+
+    private static function key(int $providerId, string $source, int $id): array
+    {
+        return ['provider_id' => $providerId, 'source_key' => $source, 'appointment_id' => $id];
+    }
+
+    public static function row(array $provider, int $id): ?array
+    {
+        return self::db()->get_where('caldav_journal', self::key(
+            (int) $provider['id'], self::source($provider['settings']), $id,
+        ))->row_array() ?: null;
+    }
+
+    private static function write(array $key, array $fields): void
+    {
+        $db = self::db();
+        $fields['updated_at'] = gmdate('Y-m-d H:i:s');
+        $exists = $db->get_where('caldav_journal', $key)->row_array();
+        $ok = $exists ? $db->update('caldav_journal', $fields, $key) :
+            $db->insert('caldav_journal', array_merge($key, $fields));
+        if (!$ok) {
+            throw new RuntimeException('Could not persist calendar journal.');
+        }
+    }
+
+    private static function uid(array $row): string
+    {
+        return $row['id_caldav_calendar'] ?: 'ea-' . md5((string) $row['id']);
+    }
+
+    private static function enqueue(array $local, array $settings, string $action): void
+    {
+        $uid = self::uid($local);
+        if (str_contains($uid, '-RECURRENCE-')) {
+            return; // A projected occurrence has no independently writable DAV resource.
+        }
+        $key = self::key((int) $local['id_users_provider'], self::source($settings), (int) $local['id']);
+        $prior = self::db()->get_where('caldav_journal', $key)->row_array();
+        // Keep unresolved conflicts sticky, even when another local edit or deletion is made.
+        $conflict = ($prior['state'] ?? '') === 'conflict';
+        self::write($key, [
+            'uid' => $prior['uid'] ?? $uid,
+            'state' => $conflict ? 'conflict' : 'pending',
+            'action' => $action,
+            'attempts' => 0, 'retry_at' => null,
+            'reason' => $conflict ? $prior['reason'] : null,
+        ]);
+    }
+
+    /**
+     * Models call this around their actual insert/update/delete; no network call
+     * is made inside this transaction. $write returns the saved record ID (or null for delete).
+     */
+    public static function localWrite(?int $id, ?int $providerId, callable $write): mixed
+    {
+        if (self::$internalDepth || !self::db()->table_exists('caldav_journal')) {
+            return $write();
+        }
+
+        self::lock();
+        $db = self::db();
+        $began = false;
+        try {
+            if (!$db->trans_begin()) {
+                throw new RuntimeException('Could not begin calendar transaction.');
+            }
+            $began = true;
+            $before = $id ? self::local($id) : null;
+            $result = $write();
+            $after = $result ? self::local((int) $result) : ($id ? self::local($id) : null);
+
+            // When moving between providers, the old resource is deleted only
+            // after the local provider change commits; the new source gets a fresh mapping.
+            if ($before && (!$after || $before['id_users_provider'] != $after['id_users_provider'])) {
+                $oldSettings = self::settings((int) $before['id_users_provider']);
+                if ($oldSettings) {
+                    self::enqueue($before, $oldSettings, 'delete');
+                }
+                if ($after) {
+                    if (!$db->update('appointments', ['id_caldav_calendar' => null], ['id' => $after['id']])) {
+                        throw new RuntimeException('Could not clear previous calendar mapping.');
+                    }
+                    $after['id_caldav_calendar'] = null;
+                }
+            }
+
+            if ($after && (!$before || self::localHash($before) !== self::localHash($after))) {
+                $newSettings = self::settings((int) $after['id_users_provider']);
+                if ($newSettings) {
+                    self::enqueue($after, $newSettings, 'save');
+                }
+            }
+
+            if (!$db->trans_status() || !$db->trans_commit()) {
+                throw new RuntimeException('Could not commit calendar transaction.');
+            }
+            $began = false;
+            return $result;
+        } catch (Throwable $e) {
+            if ($began) {
+                $db->trans_rollback();
+            }
+            throw $e;
+        } finally {
+            self::unlock();
+        }
+    }
+
+    public static function queue(array $provider, array $local): void
+    {
+        self::enqueue($local, $provider['settings'], 'save');
+    }
+
+    public static function ack(array $provider, array $local, ?string $etag): void
+    {
+        if (!$etag) {
+            throw new RuntimeException('Remote calendar revision is missing an ETag.');
+        }
+        self::write(self::key((int) $provider['id'], self::source($provider['settings']), (int) $local['id']), [
+            'uid' => self::uid($local), 'local_hash' => self::localHash($local), 'remote_etag' => $etag,
+            'state' => 'clean', 'action' => null, 'attempts' => 0, 'retry_at' => null, 'reason' => null,
+        ]);
+    }
+
+    public static function review(array $provider, array $local, string $reason): void
+    {
+        $prior = self::row($provider, (int) $local['id']);
+        self::write(self::key((int) $provider['id'], self::source($provider['settings']), (int) $local['id']), [
+            'uid' => self::uid($local), 'state' => 'conflict',
+            'action' => $prior['action'] ?? 'review', 'reason' => $reason, 'retry_at' => null,
+        ]);
+    }
+
+    public static function entries(array $provider): array
+    {
+        return self::db()->get_where('caldav_journal', [
+            'provider_id' => $provider['id'], 'source_key' => self::source($provider['settings']),
+        ])->result_array();
+    }
+
+    public static function forget(array $provider, int $id): void
+    {
+        if (!self::db()->delete('caldav_journal', self::key((int) $provider['id'], self::source($provider['settings']), $id))) {
+            throw new RuntimeException('Could not remove obsolete calendar projection state.');
+        }
+    }
+
+    public static function foreignMapping(array $provider, array $local): bool
+    {
+        $rows = self::db()->get_where('caldav_journal', ['appointment_id' => $local['id']])->result_array();
+        foreach ($rows as $row) {
+            if ($row['source_key'] !== self::source($provider['settings']) &&
+                $row['uid'] === $local['id_caldav_calendar']) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function blocksImport(array $provider, string $uid): bool
+    {
+        foreach (self::entries($provider) as $row) {
+            if ($row['uid'] !== $uid) {
+                continue;
+            }
+            if ($row['state'] === 'deleted') {
+                // A resource reappearing after a confirmed deletion needs explicit review.
+                self::write(['id' => $row['id']], ['state' => 'conflict', 'action' => 'delete', 'reason' => 'deleted_resource_reappeared']);
+                return true;
+            }
+            if (in_array($row['state'], ['pending', 'conflict'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function ackImport(array $provider, array $local, array $reported): void
+    {
+        if (str_contains($reported['id'], '-RECURRENCE-')) {
+            return;
+        }
+        $revision = get_instance()->caldav_sync->get_event_revision($provider, $reported['id']);
+        if (!$revision || $revision['event'] !== $reported) {
+            throw new RuntimeException('Remote event changed while importing; retry the complete report.');
+        }
+        self::ack($provider, $local, $revision['etag']);
+    }
+
+    public static function assertNoUnsettled(array $provider): void
+    {
+        if (empty($provider['settings']['caldav_sync'])) {
+            return;
+        }
+        foreach (self::entries($provider) as $row) {
+            if (in_array($row['state'], ['pending', 'conflict'], true)) {
+                throw new RuntimeException('Resolve pending CalDAV operations before disconnecting the source.');
+            }
+        }
+    }
+
+    public static function hasUnsettled(array $provider): bool
+    {
+        if (empty($provider['settings']['caldav_sync']) || !self::db()->table_exists('caldav_journal')) {
+            return false;
+        }
+        // Fail closed on review or queued operations. A moved remote event can
+        // occupy a different slot than the local record until it is reconciled.
+        foreach (self::entries($provider) as $row) {
+            if (in_array($row['state'], ['pending', 'conflict'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Explicit operator resolution. Re-read the selected remote resource and use
+     * that ETag as the conditional baseline, never a previously displayed ETag.
+     */
+    public static function resolve(array $provider, int $id, string $choice): void
+    {
+        if (!in_array($choice, ['local', 'remote'], true)) {
+            throw new InvalidArgumentException('Choose local or remote.');
+        }
+        self::lock();
+        try {
+            $CI = get_instance();
+            $CI->load->library('caldav_sync');
+            $CI->load->model('appointments_model');
+            $CI->load->model('unavailabilities_model');
+            $state = self::row($provider, $id);
+            if (!$state || $state['state'] !== 'conflict') {
+                throw new RuntimeException('No unresolved conflict for this source and record.');
+            }
+            $remote = $CI->caldav_sync->get_event_revision($provider, $state['uid']);
+            $local = self::local($id);
+            if ($local && (int) $local['id_users_provider'] !== (int) $provider['id']) {
+                $local = null;
+            }
+            if ($choice === 'local') {
+                // Local deletion is intentional only if a tombstone exists.
+                if (!$local && !in_array($state['action'], ['delete', null], true)) {
+                    throw new RuntimeException('Missing local record without a deletion intent.');
+                }
+                if ($local && !$remote) {
+                    if ($state['uid'] !== 'ea-' . md5((string) $id)) {
+                        throw new RuntimeException('Cannot recreate a missing external UID automatically.');
+                    }
+                    self::db()->update('appointments', ['id_caldav_calendar' => null], ['id' => $id]);
+                }
+                if ($local && $remote) {
+                    self::db()->update('appointments', ['id_caldav_calendar' => $state['uid']], ['id' => $id]);
+                }
+                self::write(['id' => $state['id']], [
+                    'state' => 'pending', 'action' => $local ? 'save' : 'delete',
+                    'remote_etag' => $remote['etag'] ?? null,
+                    'attempts' => 0, 'retry_at' => null, 'reason' => null,
+                ]);
+                self::flush($provider, $id);
+                return;
+            }
+
+            // Accepting remote does not silently cancel a customer appointment.
+            if (!$local) {
+                self::forget($provider, $id); // A later import can expose the remote busy event.
+                return;
+            }
+            $event = $remote['event'] ?? null;
+            if (!$event || $event['status'] === 'CANCELLED' || str_contains($event['id'], '-RECURRENCE-')) {
+                throw new RuntimeException('Cancel or edit the local record explicitly before resolving this conflict.');
+            }
+            if (!$local['is_unavailability'] && $CI->appointments_model->has_provider_conflict(
+                (int) $provider['id'], $event['start_datetime'], $event['end_datetime'], $id,
+            )) {
+                throw new RuntimeException('Remote interval still overlaps another local record.');
+            }
+            $model = $local['is_unavailability'] ? $CI->unavailabilities_model : $CI->appointments_model;
+            $local['start_datetime'] = $event['start_datetime'];
+            $local['end_datetime'] = $event['end_datetime'];
+            $local['id_caldav_calendar'] = $state['uid'];
+            if ($local['is_unavailability']) {
+                $local['notes'] = str_starts_with($state['uid'], 'ea-') ? $event['description'] :
+                    trim($event['summary'] . ' ' . $event['description']);
+                $local['location'] = $event['location'];
+            }
+            self::atomicRemote(function () use ($model, $local, $provider, $remote) {
+                $model->save($local);
+                self::ack($provider, $local, $remote['etag']);
+            });
+        } finally {
+            self::unlock();
+        }
+    }
+
+    public static function atomicRemote(callable $fn): void
+    {
+        $db = self::db();
+        if (!$db->trans_begin()) {
+            throw new RuntimeException('Could not begin remote reconciliation transaction.');
+        }
+        try {
+            self::withoutCapture($fn);
+            if (!$db->trans_status() || !$db->trans_commit()) {
+                throw new RuntimeException('Could not commit remote reconciliation.');
+            }
+        } catch (Throwable $e) {
+            $db->trans_rollback();
+            throw $e;
+        }
+    }
+
+    private static function fail(array $row, string $reason, bool $conflict): void
+    {
+        $attempts = (int) $row['attempts'] + 1;
+        self::write(['id' => $row['id']], [
+            'state' => $conflict ? 'conflict' : 'pending', 'reason' => $reason,
+            'attempts' => $attempts,
+            'retry_at' => $conflict ? null : gmdate('Y-m-d H:i:s', time() + self::retryDelay($attempts)),
+        ]);
+    }
+
+    public static function deferDue(array $provider): void
+    {
+        foreach (self::entries($provider) as $row) {
+            if (self::due($row)) {
+                self::fail($row, 'connection_unavailable', false);
+            }
+        }
+    }
+
+    private static function due(array $row): bool
+    {
+        return $row['state'] === 'pending' && (!$row['retry_at'] || $row['retry_at'] <= gmdate('Y-m-d H:i:s'));
+    }
+
+    private static function completeDelete(array $row): void
+    {
+        self::write(['id' => $row['id']], [
+            'state' => 'deleted', 'action' => null, 'attempts' => 0, 'retry_at' => null, 'reason' => null,
+        ]);
+    }
+
+    /**
+     * Process due outbox operations, including tombstones outside the sync window.
+     * Each operation uses the ETag of the last common revision, not a freshly
+     * observed revision. A stale local intent cannot overwrite a remote edit.
+     */
+    public static function flush(array $provider, ?int $onlyId = null, bool $verifyConnection = true): void
+    {
+        self::lock();
+        try {
+            $CI = get_instance();
+            $CI->load->library('caldav_sync');
+            $CI->load->model('appointments_model');
+            $CI->load->model('unavailabilities_model');
+            $CI->load->model('services_model');
+            $CI->load->model('customers_model');
+
+            $stored = self::settings((int) $provider['id']);
+            if (!$stored || self::source($stored) !== self::source($provider['settings'])) {
+                throw new RuntimeException('Calendar source changed; pending operations were preserved.');
+            }
+            $rows = array_filter(self::entries($provider), fn($r) => self::due($r) &&
+                ($onlyId === null || (int) $r['appointment_id'] === $onlyId));
+            if (!$rows) {
+                return;
+            }
+
+            if ($verifyConnection) {
+                try {
+                    $CI->caldav_sync->test_connection($stored['caldav_url'], $stored['caldav_username'], $stored['caldav_password']);
+                } catch (Throwable $e) {
+                    foreach ($rows as $row) {
+                        self::fail($row, 'connection_unavailable', false);
+                    }
+                    return;
+                }
+            }
+            foreach ($rows as $row) {
+                try {
+                    self::deliver($provider, $row);
+                } catch (Caldav_revision_conflict $e) {
+                    self::fail($row, 'remote_revision_changed', true);
+                } catch (\GuzzleHttp\Exception\RequestException $e) {
+                    self::fail($row, $e->hasResponse() && $e->getResponse()->getStatusCode() === 412 ?
+                        'remote_revision_changed' : 'remote_request_failed',
+                        $e->hasResponse() && $e->getResponse()->getStatusCode() === 412);
+                } catch (Throwable $e) {
+                    self::fail($row, 'operation_failed', false);
+                    log_message('error', 'CalDAV outbox operation failed for record ' . $row['appointment_id'] . ': ' . get_class($e));
+                }
+            }
+        } finally {
+            self::unlock();
+        }
+    }
+
+    private static function deliver(array $provider, array $row): void
+    {
+        $CI = get_instance();
+        $local = self::local((int) $row['appointment_id']);
+        $remote = $CI->caldav_sync->get_event_revision($provider, $row['uid']);
+
+        if ($row['action'] === 'delete') {
+            if ($remote === null) {
+                self::completeDelete($row);
+                return;
+            }
+            if (!$row['remote_etag'] || $remote['etag'] !== $row['remote_etag']) {
+                throw new Caldav_revision_conflict('Cannot delete an unverified or changed remote revision.');
+            }
+            $CI->caldav_sync->delete_event($provider, $row['uid'], $row['remote_etag']);
+            self::completeDelete($row);
+            return;
+        }
+
+        if (!$local || (int) $local['id_users_provider'] !== (int) $provider['id']) {
+            throw new Caldav_revision_conflict('Local record is no longer owned by this calendar.');
+        }
+
+        $mapped = $local['id_caldav_calendar'];
+        if ($row['remote_etag'] !== null) {
+            if (!$remote || $remote['etag'] !== $row['remote_etag']) {
+                throw new Caldav_revision_conflict('Remote changed since the common revision.');
+            }
+            $local['id_caldav_calendar'] = $row['uid'];
+        } elseif ($mapped || self::foreignMapping($provider, $local)) {
+            // Existing mappings predating this migration have no trusted remote baseline.
+            throw new Caldav_revision_conflict('Existing mapping has no verified common revision.');
+        } else {
+            // Conditional create can safely recover an identical create whose response was lost.
+            $local['id_caldav_calendar'] = null;
+        }
+
+        $model = $local['is_unavailability'] ? $CI->unavailabilities_model : $CI->appointments_model;
+        if ($local['is_unavailability']) {
+            $uid = $CI->caldav_sync->save_unavailability($local, $provider, $row['remote_etag']);
+        } else {
+            $uid = $CI->caldav_sync->save_appointment($local,
+                $CI->services_model->find((int) $local['id_services']), $provider,
+                $CI->customers_model->find((int) $local['id_users_customer']), $row['remote_etag']);
+        }
+        $writtenEtag = $CI->caldav_sync->last_write_etag();
+        $revision = $CI->caldav_sync->get_event_revision($provider, $uid);
+        if (!$revision || !$writtenEtag || $revision['etag'] !== $writtenEtag || $revision['event']['start_datetime'] !== $local['start_datetime'] ||
+            $revision['event']['end_datetime'] !== $local['end_datetime']) {
+            throw new Caldav_revision_conflict('Remote revision after write does not match local intent.');
+        }
+
+        $local['id_caldav_calendar'] = $uid;
+        $db = self::db();
+        if (!$db->trans_begin()) {
+            throw new RuntimeException('Could not begin journal acknowledgement.');
+        }
+        try {
+            self::withoutCapture(fn() => $model->save($local));
+            self::ack($provider, $local, $revision['etag']);
+            if (!$db->trans_status() || !$db->trans_commit()) {
+                throw new RuntimeException('Could not commit calendar acknowledgement.');
+            }
+        } catch (Throwable $e) {
+            $db->trans_rollback();
+            throw $e;
+        }
+    }
+}

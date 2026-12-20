@@ -18,6 +18,8 @@
  *
  * @package Libraries
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Synchronization
 {
     /**
@@ -84,14 +86,8 @@ class Synchronization
 
         if ($provider['settings']['caldav_sync']) {
             try {
-                $appointment['id_caldav_calendar'] = $this->CI->caldav_sync->save_appointment(
-                    $appointment,
-                    $service,
-                    $provider,
-                    $customer,
-                );
-
-                $this->CI->appointments_model->save($appointment);
+                Caldav_journal::flush($provider, (int) $appointment['id']);
+                $appointment = $this->CI->appointments_model->find((int) $appointment['id']);
             } catch (Throwable $e) {
                 $this->log_sync_failure('appointment', $appointment['id'] ?? null, 'CalDAV', $e);
             }
@@ -116,9 +112,9 @@ class Synchronization
             }
         }
 
-        if ($provider['settings']['caldav_sync'] && !empty($appointment['id_caldav_calendar'])) {
+        if ($provider['settings']['caldav_sync']) {
             try {
-                $this->CI->caldav_sync->delete_event($provider, $appointment['id_caldav_calendar']);
+                Caldav_journal::flush($provider, (int) $appointment['id']);
             } catch (Throwable $e) {
                 $this->log_sync_failure('deleted appointment', $appointment['id'] ?? null, 'CalDAV', $e);
             }
@@ -153,12 +149,7 @@ class Synchronization
 
         if ($provider['settings']['caldav_sync']) {
             try {
-                $unavailability['id_caldav_calendar'] = $this->CI->caldav_sync->save_unavailability(
-                    $unavailability,
-                    $provider,
-                );
-
-                $this->CI->unavailabilities_model->save($unavailability);
+                Caldav_journal::flush($provider, (int) $unavailability['id']);
             } catch (Throwable $e) {
                 $this->log_sync_failure('unavailability', $unavailability['id'] ?? null, 'CalDAV', $e);
             }
@@ -183,9 +174,9 @@ class Synchronization
             }
         }
 
-        if ($provider['settings']['caldav_sync'] && !empty($unavailability['id_caldav_calendar'])) {
+        if ($provider['settings']['caldav_sync']) {
             try {
-                $this->CI->caldav_sync->delete_event($provider, $unavailability['id_caldav_calendar']);
+                Caldav_journal::flush($provider, (int) $unavailability['id']);
             } catch (Throwable $e) {
                 $this->log_sync_failure('deleted unavailability', $unavailability['id'] ?? null, 'CalDAV', $e);
             }
@@ -217,13 +208,13 @@ class Synchronization
         $existing_provider = $this->CI->providers_model->find($existing_provider_id);
 
         if ($existing_provider['settings']['google_sync'] || $existing_provider['settings']['caldav_sync']) {
+            $existing_provider['settings']['caldav_sync'] = false;
             $this->sync_appointment_deleted($existing_appointment, $existing_provider);
         }
 
         // Forget the event IDs of the previous provider's calendars, otherwise the next synchronization looks for
         // events that no longer exist and removes the local appointment instead.
         $existing_appointment['id_google_calendar'] = null;
-        $existing_appointment['id_caldav_calendar'] = null;
 
         $this->CI->appointments_model->save($existing_appointment);
     }

@@ -18,6 +18,8 @@
  *
  * @package Libraries
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Availability
 {
     /**
@@ -66,6 +68,10 @@ class Availability
     ): array {
         $exclude_appointment_id =
             $exclude_appointment_id !== null && $exclude_appointment_id !== '' ? (int) $exclude_appointment_id : null;
+
+        if (Caldav_journal::hasUnsettled($provider)) {
+            return []; // Fail closed until an ambiguous calendar state has been reconciled.
+        }
 
         if ($this->CI->blocked_periods_model->is_entire_date_blocked($date)) {
             return [];
@@ -649,3 +655,4 @@ class Availability
         return $threshold > $selected_date_time ? $available_hours : [];
     }
 }
+

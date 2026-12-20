@@ -71,6 +71,25 @@ jobs:
           php index.php baikal_acceptance run 2>&1 | tee /tmp/ea-baikal-results.txt
           grep -Fx 'BAIKAL ACCEPTANCE PASSED' /tmp/ea-baikal-results.txt
 
+      - name: Verify durable recovery across a real Baikal outage and separate PHP processes
+        run: |
+          set -euo pipefail
+          php index.php baikal_acceptance recovery_prepare 2>&1 | tee /tmp/recovery-prepare.txt
+          grep -Fx 'RECOVERY PREPARED' /tmp/recovery-prepare.txt
+          docker stop ea-ci-baikal
+          php index.php baikal_acceptance recovery_offline 2>&1 | tee /tmp/recovery-offline.txt
+          grep -Fx 'RECOVERY OFFLINE PERSISTED' /tmp/recovery-offline.txt
+          docker start ea-ci-baikal
+          for i in {1..30}; do
+            if curl -sS -o /dev/null http://127.0.0.1:8100/; then break; fi
+            sleep 2
+          done
+          # Let the persisted retry deadline elapse; no database reset or manual replay.
+          sleep 32
+          php index.php console sync
+          php index.php baikal_acceptance recovery_check 2>&1 | tee /tmp/recovery-check.txt
+          grep -Fx 'RECOVERY PASSED' /tmp/recovery-check.txt
+
       - name: Fixture diagnostics
         if: failure()
         run: |
