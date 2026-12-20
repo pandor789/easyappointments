@@ -18,6 +18,8 @@
  *
  * @package Libraries
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Availability
 {
     /**
@@ -66,6 +68,10 @@ class Availability
     ): array {
         $exclude_appointment_id =
             $exclude_appointment_id !== null && $exclude_appointment_id !== '' ? (int) $exclude_appointment_id : null;
+
+        if (Caldav_journal::hasUnsettled($provider)) {
+            return []; // Fail closed until an ambiguous calendar state has been reconciled.
+        }
 
         if ($this->CI->blocked_periods_model->is_entire_date_blocked($date)) {
             return [];
@@ -138,7 +144,7 @@ class Availability
         $blocked_periods = $this->CI->blocked_periods_model->get_for_period($date, $date);
 
         $periods = $this->remove_breaks($date, $periods, $date_working_plan['breaks']);
-        $periods = $this->remove_unavailability_events($periods, $unavailability_events);
+        $periods = $this->remove_unavailability_events($periods, array_merge($unavailability_events, Caldav_journal::busyIntervals($provider)));
         $periods = $this->remove_unavailability_events($periods, $blocked_periods);
 
         $hours = [];
@@ -369,6 +375,7 @@ class Availability
                 $this->CI->appointments_model->get($where),
                 $this->CI->unavailabilities_model->get($where),
                 $this->CI->blocked_periods_model->get_for_period($date, $date),
+                Caldav_journal::busyIntervals($provider),
             ),
         );
 
@@ -649,3 +656,4 @@ class Availability
         return $threshold > $selected_date_time ? $available_hours : [];
     }
 }
+

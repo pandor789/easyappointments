@@ -21,6 +21,8 @@
  *
  * @package Controllers
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Booking extends EA_Controller
 {
     public array $allowed_customer_fields = [
@@ -564,7 +566,17 @@ class Booking extends EA_Controller
 
             $this->appointments_model->only($appointment, $this->allowed_appointment_fields);
 
-            $appointment_id = $this->appointments_model->save($appointment);
+            // Hold the same lock as the CalDAV worker during the final availability check and record write.
+            Caldav_journal::lock();
+            try {
+                if (!$this->check_datetime_availability($appointment) || Caldav_journal::blocksBooking($provider, $appointment)) {
+                    throw new RuntimeException(lang('requested_hour_is_unavailable'));
+                }
+                $appointment_id = Appointment_notification_outbox::withIntent('save', $manage_mode, '',
+                    fn() => $this->appointments_model->save($appointment));
+            } finally {
+                Caldav_journal::unlock();
+            }
             $appointment = $this->appointments_model->find($appointment_id);
 
             $company_color = setting('company_color');

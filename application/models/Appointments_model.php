@@ -16,6 +16,8 @@
  *
  * @package Models
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Appointments_model extends EA_Model
 {
     /**
@@ -61,13 +63,14 @@ class Appointments_model extends EA_Model
      */
     public function save(array $appointment): int
     {
-        $this->validate($appointment);
-
-        if (empty($appointment['id'])) {
-            return $this->insert($appointment);
-        } else {
-            return $this->update($appointment);
-        }
+        return Caldav_journal::localWrite(
+            !empty($appointment['id']) ? (int) $appointment['id'] : null,
+            (int) ($appointment['id_users_provider'] ?? 0),
+            function () use ($appointment): int {
+                $this->validate($appointment);
+                return empty($appointment['id']) ? $this->insert($appointment) : $this->update($appointment);
+            },
+        );
     }
 
     /**
@@ -361,11 +364,11 @@ class Appointments_model extends EA_Model
         int $provider_id,
     ): void {
         $this->db
-            ->where('start_datetime >=', $start_date_time)
-            ->where('end_datetime <=', $end_date_time)
+            ->where('start_datetime <', $end_date_time)
+            ->where('end_datetime >', $start_date_time)
             ->where('is_unavailability', true)
             ->where('id_users_provider', $provider_id)
-            ->like('id_caldav_calendar', 'RECURRENCE')
+            ->like('id_caldav_calendar', '-RECURRENCE-')
             ->delete('appointments');
     }
 
@@ -378,7 +381,12 @@ class Appointments_model extends EA_Model
      */
     public function delete(int $appointment_id): void
     {
-        $this->db->delete('appointments', ['id' => $appointment_id, 'is_unavailability' => false]);
+        Caldav_journal::localWrite($appointment_id, null, function () use ($appointment_id) {
+            if (!$this->db->delete('appointments', ['id' => $appointment_id, 'is_unavailability' => false])) {
+                throw new RuntimeException('Could not delete the calendar record.');
+            }
+            return null;
+        });
     }
 
     /**

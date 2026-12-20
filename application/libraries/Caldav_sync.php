@@ -31,8 +31,25 @@ use Sabre\VObject\Reader;
  *
  * @package Libraries
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
+class Caldav_revision_conflict extends RuntimeException {}
+
 class Caldav_sync
 {
+    private ?string $last_write_etag = null;
+    private ?array $last_write_projection = null;
+
+    public function last_write_etag(): ?string
+    {
+        return $this->last_write_etag;
+    }
+
+    public function last_write_projection(): ?array
+    {
+        return $this->last_write_projection;
+    }
+
     /**
      * Host that the administrator confirmed for the current request, before it is stored.
      */
@@ -75,28 +92,26 @@ class Caldav_sync
      *
      * @throws CalendarEventException If there's an issue generating the ICS file.
      */
-    public function save_appointment(array $appointment, array $service, array $provider, array $customer): ?string
+    public function save_appointment(array $appointment, array $service, array $provider, array $customer, ?string $expected_etag = null): ?string
     {
         try {
             $ics_file = $this->get_appointment_ics_file($appointment, $service, $provider, $customer);
 
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
 
             $caldav_event_id =
                 $appointment['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($appointment['id']);
+            Caldav_journal::assertOwned($provider, $caldav_event_id, (int) $appointment['id']);
 
-            // An event that is already synced may live under a URI that does not match its UID, so look the
-            // existing resource up instead of writing a second event next to it.
-            $uri = $appointment['id_caldav_calendar']
-                ? $this->get_existing_event_uri($client, $provider['settings']['caldav_url'], $caldav_event_id)
-                : $this->get_caldav_event_uri($provider['settings']['caldav_url'], $caldav_event_id);
-
-            $client->request('PUT', $uri, [
-                'headers' => [
-                    'Content-Type' => 'text/calendar',
-                ],
-                'body' => $ics_file,
-            ]);
+            $this->put_event(
+                $client,
+                $provider['settings']['caldav_url'],
+                $caldav_event_id,
+                $ics_file,
+                !empty($appointment['id_caldav_calendar']),
+                new DateTimeZone($provider['timezone']),
+                $expected_etag,
+            );
 
             return $caldav_event_id;
         } catch (GuzzleException $e) {
@@ -117,32 +132,30 @@ class Caldav_sync
      *
      * @throws CalendarEventException If there's an issue generating the ICS file.
      */
-    public function save_unavailability(array $unavailability, array $provider): ?string
+    public function save_unavailability(array $unavailability, array $provider, ?string $expected_etag = null): ?string
     {
         try {
-            if (str_contains((string) $unavailability['id_caldav_calendar'], 'RECURRENCE')) {
+            if (str_contains((string) $unavailability['id_caldav_calendar'], '-RECURRENCE-')) {
                 return $unavailability['id_caldav_calendar'] ?? null; // Do not sync recurring unavailabilities
             }
 
             $ics_file = $this->get_unavailability_ics_file($unavailability, $provider);
 
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
 
             $caldav_event_id =
                 $unavailability['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($unavailability['id']);
+            Caldav_journal::assertOwned($provider, $caldav_event_id, (int) $unavailability['id']);
 
-            // An event that is already synced may live under a URI that does not match its UID, so look the
-            // existing resource up instead of writing a second event next to it.
-            $uri = $unavailability['id_caldav_calendar']
-                ? $this->get_existing_event_uri($client, $provider['settings']['caldav_url'], $caldav_event_id)
-                : $this->get_caldav_event_uri($provider['settings']['caldav_url'], $caldav_event_id);
-
-            $client->request('PUT', $uri, [
-                'headers' => [
-                    'Content-Type' => 'text/calendar',
-                ],
-                'body' => $ics_file,
-            ]);
+            $this->put_event(
+                $client,
+                $provider['settings']['caldav_url'],
+                $caldav_event_id,
+                $ics_file,
+                !empty($unavailability['id_caldav_calendar']),
+                new DateTimeZone($provider['timezone']),
+                $expected_etag,
+            );
 
             return $caldav_event_id;
         } catch (GuzzleException $e) {
@@ -159,32 +172,42 @@ class Caldav_sync
      * @param array $provider Provider data.
      * @param string $caldav_event_id The Caldav Calendar event ID to be removed.
      */
-    public function delete_event(array $provider, string $caldav_event_id): void
+    public function delete_event(array $provider, string $caldav_event_id, ?string $expected_etag = null): void
     {
+        Caldav_journal::assertOwned($provider, $caldav_event_id);
+        if (str_contains($caldav_event_id, '-RECURRENCE-')) {
+            throw new RuntimeException('An occurrence of a recurring CalDAV event cannot be deleted independently.');
+        }
+
         try {
-            $client = $this->get_http_client_by_provider_id($provider['id']);
-
-            $uri = $this->get_caldav_event_uri($provider['settings']['caldav_url'], $caldav_event_id);
-
-            try {
-                $client->request('DELETE', $uri);
-            } catch (RequestException $e) {
-                if (!$e->hasResponse() || $e->getResponse()->getStatusCode() !== 404) {
-                    throw $e;
-                }
-
-                // An imported event may be stored under a URI that does not match its UID.
-                $existing_uri = $this->find_event_uri($client, $caldav_event_id);
-
-                if (!$existing_uri || $existing_uri === $uri) {
-                    throw $e;
-                }
-
-                $client->request('DELETE', $existing_uri);
-            }
+            $client = $this->get_http_client_for_provider($provider);
+            $this->delete_event_resource($client, $provider['settings']['caldav_url'], $caldav_event_id, $expected_etag);
         } catch (GuzzleException $e) {
             $this->handle_guzzle_exception($e, 'Failed to delete CalDAV event');
+            throw $e;
         }
+    }
+
+    private function delete_event_resource(Client $client, string $calendar_url, string $uid, ?string $expected_etag = null): void
+    {
+        $resource = $this->read_event_resource($client, $calendar_url, $uid);
+
+        if ($resource === null) {
+            return; // A successful UID lookup confirmed that the event is already gone.
+        }
+
+        if ($expected_etag !== null && $resource['etag'] !== $expected_etag) {
+            throw new Caldav_revision_conflict('Remote revision changed before deletion.');
+        }
+
+        // Do not delete a resource that changed between the read and the deletion.
+        if ($resource['etag'] === '' || $resource['recurring']) {
+            throw new RuntimeException('Cannot delete an unversioned CalDAV event or a recurring series.');
+        }
+
+        $client->request('DELETE', $resource['uri'], [
+            'headers' => ['If-Match' => $resource['etag']],
+        ]);
     }
 
     /**
@@ -199,48 +222,84 @@ class Caldav_sync
     public function get_event(array $provider, string $caldav_event_id): ?array
     {
         try {
-            $client = $this->get_http_client_by_provider_id($provider['id']);
+            $client = $this->get_http_client_for_provider($provider);
+            $resource = $this->read_event_resource($client, $provider['settings']['caldav_url'], $caldav_event_id);
 
-            $provider_timezone_object = new DateTimeZone($provider['timezone']);
-
-            $uri = $this->get_caldav_event_uri($provider['settings']['caldav_url'], $caldav_event_id);
-
-            try {
-                $response = $client->request('GET', $uri);
-            } catch (RequestException $e) {
-                if (!$e->hasResponse() || $e->getResponse()->getStatusCode() !== 404) {
-                    throw $e;
-                }
-
-                // An imported event may be stored under a URI that does not match its UID, so look it up before the
-                // event is reported as missing and the local record gets removed.
-                $existing_uri = $this->find_event_uri($client, $caldav_event_id);
-
-                if (!$existing_uri || $existing_uri === $uri) {
-                    throw $e;
-                }
-
-                $response = $client->request('GET', $existing_uri);
-            }
-
-            $ics_file = $response->getBody()->getContents();
-
-            $vcalendar = Reader::read($ics_file);
-
-            return $this->convert_caldav_event_to_array_event($vcalendar->VEVENT, $provider_timezone_object);
-        } catch (GuzzleException $e) {
-            $this->handle_guzzle_exception($e, 'Failed to get CalDAV event');
-
-            // Only swallow 404 ("event not found") — every other error (e.g. 401
-            // invalid credentials, 5xx server failure) must propagate so the caller
-            // can surface it to the user instead of silently treating the event as
-            // missing and deleting the local copy.
-            if ($e instanceof RequestException && $e->hasResponse() && $e->getResponse()->getStatusCode() === 404) {
+            if ($resource === null) {
                 return null;
             }
 
+            return $this->convert_caldav_event_to_array_event(
+                $resource['event'],
+                new DateTimeZone($provider['timezone']),
+            );
+        } catch (GuzzleException $e) {
+            $this->handle_guzzle_exception($e, 'Failed to get CalDAV event');
             throw $e;
         }
+    }
+
+    /** Read the actual server revision; absence is valid only on a readable calendar. */
+    public function get_event_revision(array $provider, string $uid): ?array
+    {
+        $client = $this->get_http_client_for_provider($provider);
+        $this->assert_caldav_calendar_collection($client);
+        $resource = $this->read_event_resource($client, $provider['settings']['caldav_url'], $uid);
+        if ($resource === null) {
+            return null;
+        }
+        if (!$resource['etag']) {
+            throw new RuntimeException('Calendar resource is missing an ETag.');
+        }
+        return [
+            'etag' => $resource['etag'],
+            'event' => $this->convert_caldav_event_to_array_event($resource['event'], new DateTimeZone($provider['timezone'])),
+        ];
+    }
+
+    /**
+     * Return NULL only after a successful calendar query proves that the UID is absent.
+     * A 404 for a guessed resource URI, a missing calendar, an invalid response or a failed
+     * request is not proof that the event was deleted.
+     *
+     * @return array{uri: string, etag: string, event: VEvent, recurring: bool}|null
+     */
+    private function read_event_resource(Client $client, string $calendar_url, string $uid): ?array
+    {
+        $uri = $this->get_caldav_event_uri($calendar_url, $uid);
+
+        try {
+            $response = $client->request('GET', $uri);
+        } catch (RequestException $e) {
+            if (!$e->hasResponse() || $e->getResponse()->getStatusCode() !== 404) {
+                throw $e;
+            }
+
+            $uri = $this->find_event_uri($client, $uid);
+
+            if ($uri === null) {
+                return null;
+            }
+
+            // A second 404, after the query found the UID, indicates a race or inconsistent server.
+            // Propagate it, rather than deleting the local record.
+            $response = $client->request('GET', $uri);
+        }
+
+        $calendar = Reader::read((string) $response->getBody());
+
+        if (!isset($calendar->VEVENT) || (string) $calendar->VEVENT->UID !== $uid) {
+            throw new RuntimeException('CalDAV returned an unexpected event UID.');
+        }
+
+        return [
+            'uri' => $uri,
+            'etag' => $response->getHeaderLine('ETag'),
+            'event' => $calendar->VEVENT,
+            'recurring' => count($calendar->select('VEVENT')) > 1 ||
+                isset($calendar->VEVENT->RRULE) || isset($calendar->VEVENT->RDATE) ||
+                isset($calendar->VEVENT->{'RECURRENCE-ID'}) || isset($calendar->VEVENT->EXDATE),
+        ];
     }
 
     /**
@@ -256,144 +315,104 @@ class Caldav_sync
     public function get_sync_events(array $provider, string $start_date_time, string $end_date_time): array
     {
         try {
-            $client = $this->get_http_client_by_provider_id($provider['id']);
-            $provider_timezone_object = new DateTimeZone($provider['timezone']);
+            $client = $this->get_http_client_for_provider($provider);
+            $timezone = new DateTimeZone($provider['timezone']);
+            // Some CalDAV servers can return an empty REPORT at a parent collection.
+            // Verify that this is the specific readable calendar before accepting an empty snapshot.
+            $this->assert_caldav_calendar_collection($client);
+            $response = $this->fetch_events($client, $start_date_time, $end_date_time, $timezone);
 
-            $response = $this->fetch_events($client, $start_date_time, $end_date_time, $provider_timezone_object);
-
-            if (!$response->getBody()) {
-                log_message('error', 'No response body from fetch_events' . PHP_EOL);
-                return [];
-            }
-
-            $xml = new SimpleXMLElement($response->getBody(), 0, false, 'd', true);
-
-            // Check for both prefixed namespace (xmlns:d="DAV:") and default namespace (xmlns="DAV:")
-            // Prefixed namespace: children('d', true) returns elements
-            // Default namespace: children() without params returns elements
-
-            if (count($xml->children('d', true)) > 0) {
-                return $this->parse_xml_events($xml, $start_date_time, $end_date_time, $provider_timezone_object, 'd');
-            } elseif (count($xml->children('D', true)) > 0) {
-                return $this->parse_xml_events($xml, $start_date_time, $end_date_time, $provider_timezone_object, 'D');
-            } elseif (count($xml->children()) > 0) {
-                // Default namespace - pass null to use children() without namespace parameter
-                return $this->parse_xml_events($xml, $start_date_time, $end_date_time, $provider_timezone_object, null);
-            }
-
-            $ics_file_urls = $this->extract_ics_file_urls($response->getBody());
-            return $this->fetch_and_parse_ics_files(
-                $client,
-                $ics_file_urls,
-                $start_date_time,
-                $end_date_time,
-                $provider_timezone_object,
-            );
+            return $this->parse_calendar_report($response, $start_date_time, $end_date_time, $timezone);
         } catch (GuzzleException $e) {
             $this->handle_guzzle_exception($e, 'Failed to get CalDAV sync events');
-
-            // Only swallow 404 ("calendar not found") — auth and other errors must
-            // propagate so the caller can surface them to the user.
-            if ($e instanceof RequestException && $e->hasResponse() && $e->getResponse()->getStatusCode() === 404) {
-                return [];
-            }
-
             throw $e;
         }
     }
 
-    private function parse_xml_events(
-        SimpleXMLElement $xml,
+    /**
+     * Read a complete DAV multistatus response. An empty successful report is valid, but
+     * a failed propstat, missing calendar-data or malformed XML must never become an empty
+     * calendar. Use namespace URIs instead of the server's arbitrary namespace prefixes.
+     *
+     * @return array<string, string> Resource href => iCalendar data.
+     */
+    private function read_calendar_report(ResponseInterface $response): array
+    {
+        if ($response->getStatusCode() !== 207) {
+            throw new RuntimeException('Expected a CalDAV 207 Multi-Status response.');
+        }
+
+        $previous_setting = libxml_use_internal_errors(true);
+        try {
+            $xml = simplexml_load_string((string) $response->getBody(), SimpleXMLElement::class, LIBXML_NONET);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous_setting);
+        }
+
+        if ($xml === false) {
+            throw new RuntimeException('Invalid CalDAV multistatus XML.');
+        }
+
+        $xml->registerXPathNamespace('dav', 'DAV:');
+        if (!$xml->xpath('/dav:multistatus')) {
+            throw new RuntimeException('Invalid CalDAV multistatus root.');
+        }
+
+        $resources = [];
+        foreach ($xml->children('DAV:')->response as $element) {
+            $dav = $element->children('DAV:');
+            $href = trim((string) $dav->href);
+
+            if ($href === '' || array_key_exists($href, $resources)) {
+                throw new RuntimeException('Missing or duplicate CalDAV resource href.');
+            }
+
+            if (isset($dav->status) && !$this->is_successful_dav_status((string) $dav->status)) {
+                throw new RuntimeException('CalDAV reported a failed resource status.');
+            }
+
+            $calendar_data = null;
+            foreach ($dav->propstat as $propstat) {
+                $properties = $propstat->children('DAV:');
+                $caldav = $properties->prop->children('urn:ietf:params:xml:ns:caldav');
+
+                if (isset($caldav->{'calendar-data'})) {
+                    if (!$this->is_successful_dav_status((string) $properties->status)) {
+                        throw new RuntimeException('CalDAV reported failed calendar-data access.');
+                    }
+                    $calendar_data = (string) $caldav->{'calendar-data'};
+                }
+            }
+
+            if ($calendar_data === null || trim($calendar_data) === '') {
+                throw new RuntimeException('CalDAV report did not include complete calendar data.');
+            }
+
+            $resources[$href] = $calendar_data;
+        }
+
+        return $resources;
+    }
+
+    private function is_successful_dav_status(string $status): bool
+    {
+        return preg_match('/^HTTP\/\S+\s+2\d{2}(?:\s|$)/i', trim($status)) === 1;
+    }
+
+    private function parse_calendar_report(
+        ResponseInterface $response,
         string $start_date_time,
         string $end_date_time,
         DateTimeZone $timezone,
-        ?string $xml_namespace = 'd',
     ): array {
         $events = [];
 
-        // Handle both prefixed (xmlns:d="DAV:") and default (xmlns="DAV:") namespaces
-        $responses = $xml_namespace ? $xml->children($xml_namespace, true) : $xml->children();
-
-        foreach ($responses as $response) {
-            // Use the CalDAV namespace URI to find calendar-data elements regardless of
-            // which prefix the server chose (e.g. 'cal', 'C', 'c', or any other valid prefix).
-            $prop = $response->propstat->prop;
-
-            $ics_contents = '';
-
-            $caldav_children = $prop->children('urn:ietf:params:xml:ns:caldav');
-
-            foreach ($caldav_children as $child) {
-                if ($child->getName() === 'calendar-data') {
-                    $ics_contents = (string) $child;
-                    break;
-                }
-            }
-
-            if ($ics_contents) {
-                $events = array_merge(
-                    $events,
-                    $this->expand_ics_content($ics_contents, $start_date_time, $end_date_time, $timezone),
-                );
-            }
-        }
-
-        return $events;
-    }
-
-    private function extract_ics_file_urls(string $body): array
-    {
-        $ics_files = [];
-        $lines = explode("\n", $body);
-        foreach ($lines as $line) {
-            if (preg_match('/\/calendars\/.*?\.ics/', $line, $matches)) {
-                $ics_files[] = $matches[0];
-            }
-        }
-        return $ics_files;
-    }
-
-    /**
-     * Fetch and parse the ICS files from the remote server
-     *
-     * @param Client $client
-     * @param array $ics_file_urls
-     * @param string $start_date_time
-     * @param string $end_date_time
-     * @param DateTimeZone $timezone_OBJECT
-     *
-     * @return array
-     */
-    private function fetch_and_parse_ics_files(
-        Client $client,
-        array $ics_file_urls,
-        string $start_date_time,
-        string $end_date_time,
-        DateTimeZone $timezone_OBJECT,
-    ): array {
-        $events = [];
-
-        foreach ($ics_file_urls as $ics_file_url) {
-            try {
-                $ics_response = $client->request('GET', $ics_file_url);
-
-                $ics_contents = $ics_response->getBody()->getContents();
-
-                if (empty($ics_contents)) {
-                    log_message('error', 'ICS file data is empty for URL: ' . $ics_file_url . PHP_EOL);
-                    continue;
-                }
-
-                $events = array_merge(
-                    $events,
-                    $this->expand_ics_content($ics_contents, $start_date_time, $end_date_time, $timezone_OBJECT),
-                );
-            } catch (GuzzleException $e) {
-                log_message(
-                    'error',
-                    'Failed to fetch ICS content from ' . $ics_file_url . ': ' . $e->getMessage() . PHP_EOL,
-                );
-            }
+        foreach ($this->read_calendar_report($response) as $ics_contents) {
+            $events = array_merge(
+                $events,
+                $this->expand_ics_content($ics_contents, $start_date_time, $end_date_time, $timezone),
+            );
         }
 
         return $events;
@@ -405,18 +424,37 @@ class Caldav_sync
         string $end_date_time,
         DateTimeZone $timezone_object,
     ): array {
-        $events = [];
+        $vcalendar = Reader::read($ics_contents);
 
-        try {
-            $vcalendar = Reader::read($ics_contents);
+        if (!isset($vcalendar->VEVENT)) {
+            throw new RuntimeException('CalDAV calendar data does not contain a VEVENT.');
+        }
 
-            $expanded_vcalendar = $vcalendar->expand(new DateTime($start_date_time), new DateTime($end_date_time));
-
-            foreach ($expanded_vcalendar->VEVENT as $event) {
-                $events[] = $this->convert_caldav_event_to_array_event($event, $timezone_object);
+        // Expansion strips RRULE/RDATE and may omit RECURRENCE-ID on the first instance.
+        // Remember the series UIDs so every projected instance can be refreshed safely.
+        $recurring_uids = [];
+        foreach ($vcalendar->VEVENT as $event) {
+            if (isset($event->RRULE) || isset($event->RDATE) || isset($event->{'RECURRENCE-ID'}) || isset($event->EXDATE)) {
+                $recurring_uids[(string) $event->UID] = true;
             }
-        } catch (Throwable $e) {
-            log_message('error', 'Failed to parse or expand calendar data: ' . $e->getMessage() . PHP_EOL);
+        }
+
+        $expanded_vcalendar = $vcalendar->expand(
+            new DateTime($start_date_time, $timezone_object),
+            new DateTime($end_date_time, $timezone_object),
+            $timezone_object,
+        );
+
+        $events = [];
+        if (isset($expanded_vcalendar->VEVENT)) {
+            foreach ($expanded_vcalendar->VEVENT as $event) {
+                $converted = $this->convert_caldav_event_to_array_event($event, $timezone_object);
+                $uid = (string) $event->UID;
+                if (isset($recurring_uids[$uid])) {
+                    $converted['id'] = $uid . '-RECURRENCE-' . (string) $event->DTSTART;
+                }
+                $events[] = $converted;
+            }
         }
 
         return $events;
@@ -489,6 +527,7 @@ class Caldav_sync
         $options = [
             'base_uri' => $base_uri,
             'connect_timeout' => 15,
+            'timeout' => 30,
             'headers' => [
                 'Content-Type' => 'text/xml',
             ],
@@ -798,12 +837,11 @@ class Caldav_sync
     /**
      * @throws GuzzleException
      */
-    private function get_http_client_by_provider_id(int $provider_id): Client
+    private function get_http_client_for_provider(array $provider): Client
     {
-        $provider = $this->CI->providers_model->find($provider_id);
 
         if (!$provider['settings']['caldav_sync']) {
-            throw new RuntimeException('The selected provider does not have the CalDAV sync enabled: ' . $provider_id);
+            throw new RuntimeException('The selected provider does not have the CalDAV sync enabled: ' . $provider['id']);
         }
 
         $caldav_url = $provider['settings']['caldav_url'];
@@ -814,28 +852,64 @@ class Caldav_sync
     }
 
     /**
-     * Get the URI of an event that is already stored on the CalDAV server.
-     *
-     * Falls back to the generated "<uid>.ics" URI, which is the one Easy!Appointments uses for the events it creates
-     * itself, when the server does not report a URI for the UID.
-     *
-     * @param Client $client CalDAV HTTP client.
-     * @param string $caldav_calendar CalDAV calendar URL.
-     * @param string $caldav_event_id CalDAV calendar event ID.
-     *
-     * @return string
+     * Conditional writes prevent replacing an unrelated resource or overwriting a change
+     * made between our read and PUT. They are not a substitute for tracking the last
+     * common revision across synchronization cycles.
      */
-    private function get_existing_event_uri(Client $client, string $caldav_calendar, string $caldav_event_id): string
-    {
-        $uri = $this->get_caldav_event_uri($caldav_calendar, $caldav_event_id);
+    private function put_event(
+        Client $client,
+        string $calendar_url,
+        string $uid,
+        string $ics_contents,
+        bool $already_synced,
+        DateTimeZone $timezone,
+        ?string $expected_etag = null,
+    ): void {
+        $this->last_write_etag = null;
+        $desired_calendar = Reader::read($ics_contents);
+        $this->last_write_projection = $this->convert_caldav_event_to_array_event($desired_calendar->VEVENT, $timezone);
+        $headers = ['Content-Type' => 'text/calendar'];
 
-        // The events that Easy!Appointments creates itself are stored under that generated URI (see
-        // Ics_file::generate_uid()), so only the imported ones have to be looked up.
-        if (str_starts_with($caldav_event_id, 'ea-')) {
-            return $uri;
+        if ($already_synced) {
+            $resource = $this->read_event_resource($client, $calendar_url, $uid);
+
+            if ($resource === null || $resource['etag'] === '' || $resource['recurring']) {
+                throw new RuntimeException('Cannot update a missing, unversioned or recurring CalDAV event.');
+            }
+
+            if ($expected_etag !== null && $resource['etag'] !== $expected_etag) {
+                throw new Caldav_revision_conflict('Remote revision changed before update.');
+            }
+            $uri = $resource['uri'];
+            $headers['If-Match'] = $resource['etag'];
+        } else {
+            $uri = $this->get_caldav_event_uri($calendar_url, $uid);
+            $headers['If-None-Match'] = '*';
         }
 
-        return $this->find_event_uri($client, $caldav_event_id) ?? $uri;
+        try {
+            $response = $client->request('PUT', $uri, ['headers' => $headers, 'body' => $ics_contents]);
+            $this->last_write_etag = $response->getHeaderLine('ETag') ?: null;
+        } catch (RequestException $e) {
+            if ($already_synced || !$e->hasResponse() || $e->getResponse()->getStatusCode() !== 412) {
+                throw $e;
+            }
+
+            // The first PUT might have succeeded before the connection failed or the local
+            // mapping was saved. Recover idempotently only if the existing event is equivalent.
+            $resource = $this->read_event_resource($client, $calendar_url, $uid);
+            $desired = Reader::read($ics_contents);
+
+            if (
+                $resource === null ||
+                !isset($desired->VEVENT) ||
+                $this->convert_caldav_event_to_array_event($resource['event'], $timezone) !==
+                    $this->convert_caldav_event_to_array_event($desired->VEVENT, $timezone)
+            ) {
+                throw $e;
+            }
+            $this->last_write_etag = $resource['etag'] ?: null;
+        }
     }
 
     /**
@@ -853,50 +927,54 @@ class Caldav_sync
      */
     private function find_event_uri(Client $client, string $caldav_event_id): ?string
     {
-        // A single instance of a recurring event has no URI of its own, and looking its UID up would return the URI
-        // of the whole series, which must not be fetched or removed in its place.
         if (str_contains($caldav_event_id, '-RECURRENCE-')) {
-            return null;
+            throw new RuntimeException('A recurring event occurrence has no independent CalDAV resource.');
         }
 
-        try {
-            $response = $client->request('REPORT', '', [
-                'headers' => [
-                    'Content-Type' => 'application/xml',
-                    'Depth' => '1',
-                ],
-                'body' =>
-                    '
-                <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-                    <d:prop>
-                        <d:getetag />
-                    </d:prop>
+        $response = $client->request('REPORT', '', [
+            'headers' => [
+                'Content-Type' => 'application/xml',
+                'Depth' => '1',
+            ],
+            'body' =>
+                '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+                    <d:prop><c:calendar-data /></d:prop>
                     <c:filter>
                         <c:comp-filter name="VCALENDAR">
                             <c:comp-filter name="VEVENT">
                                 <c:prop-filter name="UID">
                                     <c:text-match collation="i;octet">' .
-                    htmlspecialchars($caldav_event_id, ENT_QUOTES | ENT_XML1) .
-                    '</c:text-match>
+                htmlspecialchars($caldav_event_id, ENT_QUOTES | ENT_XML1, 'UTF-8') .
+                '</c:text-match>
                                 </c:prop-filter>
                             </c:comp-filter>
                         </c:comp-filter>
                     </c:filter>
-                </c:calendar-query>
-            ',
-            ]);
-        } catch (GuzzleException $e) {
-            $this->handle_guzzle_exception($e, 'Failed to look up the CalDAV event URI');
+                </c:calendar-query>',
+        ]);
 
-            return null;
+        // The text-match filter may match a substring of another UID. Verify the actual UID
+        // using the returned calendar data before using the href for a read or a write.
+        $matching_uri = null;
+        foreach ($this->read_calendar_report($response) as $href => $ics_contents) {
+            $calendar = Reader::read($ics_contents);
+            if (!isset($calendar->VEVENT)) {
+                throw new RuntimeException('CalDAV UID report did not contain a VEVENT.');
+            }
+
+            foreach ($calendar->VEVENT as $event) {
+                if ((string) $event->UID !== $caldav_event_id) {
+                    continue;
+                }
+
+                if ($matching_uri !== null && $matching_uri !== $href) {
+                    throw new RuntimeException('Multiple CalDAV resources have the same UID.');
+                }
+                $matching_uri = $href;
+            }
         }
 
-        // Match the href of the first response, no matter which prefix the server picked for the DAV namespace.
-        if (!preg_match('~<([a-zA-Z0-9_.-]+:)?href\s*>([^<]+)</~', (string) $response->getBody(), $matches)) {
-            return null;
-        }
-
-        return trim($matches[2]) ?: null;
+        return $matching_uri;
     }
 
     /**
@@ -909,7 +987,7 @@ class Caldav_sync
      */
     private function get_caldav_event_uri(string $caldav_calendar, ?string $caldav_event_id = null): string
     {
-        return $caldav_event_id ? rtrim($caldav_calendar, '/') . '/' . $caldav_event_id . '.ics' : '';
+        return $caldav_event_id ? rtrim($caldav_calendar, '/') . '/' . rawurlencode($caldav_event_id) . '.ics' : '';
     }
 
     /**
@@ -937,37 +1015,6 @@ class Caldav_sync
     }
 
     /**
-     * Try to parse the CalDAV event date-time value with the right timezone.
-     *
-     * @throws DateMalformedStringException
-     * @throws DateInvalidTimeZoneException
-     */
-    private function parse_date_time_object(string $caldav_date_time, DateTimeZone $default_timezone_object): DateTime
-    {
-        try {
-            if (str_contains($caldav_date_time, 'TZID=')) {
-                // Extract the TZID and use it
-                preg_match('/TZID=([^:]+):/', $caldav_date_time, $matches);
-                $parsed_timezone = $matches[1];
-                $parsed_timezone_object = new DateTimeZone($parsed_timezone);
-                $date_time = preg_replace('/TZID=[^:]+:/', '', $caldav_date_time);
-                $date_time_object = new DateTime($date_time, $parsed_timezone_object);
-            } elseif (str_ends_with($caldav_date_time, 'Z')) {
-                // Handle UTC timestamps
-                $date_time_object = new DateTime($caldav_date_time, new DateTimeZone('UTC'));
-            } else {
-                // Default to the provided timezone
-                $date_time_object = new DateTime($caldav_date_time, $default_timezone_object);
-            }
-
-            return $date_time_object;
-        } catch (Throwable $e) {
-            error_log('Error parsing date-time value (' . $caldav_date_time . ') with timezone: ' . $e->getMessage());
-            throw $e;
-        }
-    }
-
-    /**
      * Convert the VEvent object to an associative array
      *
      * @link https://sabre.io/vobject/icalendar
@@ -981,47 +1028,56 @@ class Caldav_sync
      */
     private function convert_caldav_event_to_array_event(VEvent $vevent, DateTimeZone $timezone_object): array
     {
-        try {
-            $caldav_start_date_time = (string) $vevent->DTSTART;
-            $start_date_time_object = $this->parse_date_time_object($caldav_start_date_time, $timezone_object);
-            $start_date_time_object->setTimezone($timezone_object); // Convert to the provider timezone
-
-            $caldav_end_date_time = (string) $vevent->DTEND;
-            $end_date_time_object = $this->parse_date_time_object($caldav_end_date_time, $timezone_object);
-            $end_date_time_object->setTimezone($timezone_object); // Convert to the provider timezone
-
-            // Check if the event is recurring
-
-            $is_recurring_event =
-                isset($vevent->RRULE) ||
-                isset($vevent->RDATE) ||
-                isset($vevent->{'RECURRENCE-ID'}) ||
-                isset($vevent->EXDATE);
-
-            // Generate ID based on recurrence status
-
-            $event_id = (string) $vevent->UID;
-
-            if ($is_recurring_event) {
-                $event_id .= '-RECURRENCE-' . $caldav_start_date_time;
-            }
-
-            // Return the converted event
-
-            return [
-                'id' => $event_id,
-                'summary' => (string) $vevent->SUMMARY ?? null ?: '',
-                'start_datetime' => $start_date_time_object->format('Y-m-d H:i:s'),
-                'end_datetime' => $end_date_time_object->format('Y-m-d H:i:s'),
-                'description' => (string) $vevent->DESCRIPTION ?? null ?: '',
-                'status' => (string) $vevent->STATUS ?? null ?: 'CONFIRMED',
-                'transparency' => (string) $vevent->TRANSP ?? null ?: 'OPAQUE',
-                'location' => (string) $vevent->LOCATION ?? null ?: '',
-            ];
-        } catch (Throwable $e) {
-            error_log('Error parsing CalDAV event object (' . var_export($vevent, true) . '): ' . $e->getMessage());
-            throw $e;
+        if (!isset($vevent->DTSTART) || !isset($vevent->UID) || (string) $vevent->UID === '') {
+            throw new RuntimeException('CalDAV event has no DTSTART or UID.');
         }
+
+        $caldav_start_date_time = (string) $vevent->DTSTART;
+        $start = $vevent->DTSTART->getDateTime($timezone_object);
+        if (!$start) {
+            throw new RuntimeException('Invalid CalDAV DTSTART.');
+        }
+
+        if (isset($vevent->DTEND)) {
+            $end = $vevent->DTEND->getDateTime($timezone_object);
+        } elseif (isset($vevent->DURATION)) {
+            $end = (clone $start)->add(new DateInterval(ltrim((string) $vevent->DURATION, '+')));
+        } elseif (preg_match('/^\d{8}$/', $caldav_start_date_time)) {
+            // An all-day event without an explicit end occupies one local calendar day.
+            $end = (clone $start)->modify('+1 day');
+        } else {
+            // A timed event without an end has zero duration and is not book-blocking.
+            $end = clone $start;
+        }
+
+        if (!$end || $end < $start) {
+            throw new RuntimeException('CalDAV event ends before it starts.');
+        }
+
+        $start = $start->setTimezone($timezone_object);
+        $end = $end->setTimezone($timezone_object);
+
+        $is_recurring_event =
+            isset($vevent->RRULE) ||
+            isset($vevent->RDATE) ||
+            isset($vevent->{'RECURRENCE-ID'}) ||
+            isset($vevent->EXDATE);
+
+        $event_id = (string) $vevent->UID;
+        if ($is_recurring_event) {
+            $event_id .= '-RECURRENCE-' . $caldav_start_date_time;
+        }
+
+        return [
+            'id' => $event_id,
+            'summary' => (string) ($vevent->SUMMARY ?? ''),
+            'start_datetime' => $start->format('Y-m-d H:i:s'),
+            'end_datetime' => $end->format('Y-m-d H:i:s'),
+            'description' => (string) ($vevent->DESCRIPTION ?? ''),
+            'status' => strtoupper((string) ($vevent->STATUS ?? 'CONFIRMED')),
+            'transparency' => strtoupper((string) ($vevent->TRANSP ?? 'OPAQUE')),
+            'location' => (string) ($vevent->LOCATION ?? ''),
+        ];
     }
 
     /**

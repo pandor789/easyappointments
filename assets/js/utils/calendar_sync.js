@@ -410,7 +410,15 @@ App.Utils.CalendarSync = (function () {
                 App.Layouts.Backend.displayNotification(lang('calendar_sync_completed'));
                 $reloadAppointments.trigger('click');
             })
-            .fail(showSyncAlert)
+            .fail((jqXHR) => {
+                if (jqXHR.status === 409 && jqXHR.responseJSON && jqXHR.responseJSON.conflicts) {
+                    // A localized conflict is not a connection failure. Keep the calendar usable.
+                    $selectFilterItem.trigger('caldav-conflicts-changed');
+                    $reloadAppointments.trigger('click');
+                    return;
+                }
+                showSyncAlert(jqXHR);
+            })
             .always(() => {
                 isSyncing = false;
             });

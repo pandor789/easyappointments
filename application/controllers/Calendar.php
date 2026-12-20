@@ -18,6 +18,8 @@
  *
  * @package Controllers
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Calendar extends EA_Controller
 {
     public array $allowed_customer_fields = [
@@ -414,42 +416,50 @@ class Calendar extends EA_Controller
                     abort(403, 'Forbidden');
                 }
 
-                // Check if the provider has a conflicting appointment at the selected time
-                $exclude_appointment_id = !empty($appointment['id']) ? (int) $appointment['id'] : null;
+                Caldav_journal::lock();
+                try {
+                    // Check if the provider has a conflicting appointment at the selected time
+                    $exclude_appointment_id = !empty($appointment['id']) ? (int) $appointment['id'] : null;
 
-                $has_conflict = $this->appointments_model->has_provider_conflict(
-                    (int) $appointment['id_users_provider'],
-                    $appointment['start_datetime'],
-                    $appointment['end_datetime'],
-                    $exclude_appointment_id,
-                );
-
-                if ($has_conflict && !$force_save) {
-                    json_response([
-                        'success' => false,
-                        'conflict' => true,
-                        'message' => lang('provider_has_conflicting_appointment'),
-                    ]);
-                    return;
-                }
-
-                if ($manage_mode && !empty($appointment['id'])) {
-                    $this->synchronization->remove_appointment_on_provider_change(
-                        $appointment['id'],
-                        $appointment['id_users_provider'],
+                    $has_conflict = $this->appointments_model->has_provider_conflict(
+                        (int) $appointment['id_users_provider'],
+                        $appointment['start_datetime'],
+                        $appointment['end_datetime'],
+                        $exclude_appointment_id,
                     );
+
+                    $slot_provider = $this->providers_model->find((int) $appointment['id_users_provider']);
+                    $external_conflict = Caldav_journal::blocksBooking($slot_provider, $appointment);
+                    if ($external_conflict || ($has_conflict && !$force_save)) {
+                        json_response([
+                            'success' => false,
+                            'conflict' => true,
+                            'message' => lang('provider_has_conflicting_appointment'),
+                        ]);
+                        return;
+                    }
+
+                    if ($manage_mode && !empty($appointment['id'])) {
+                        $this->synchronization->remove_appointment_on_provider_change(
+                            $appointment['id'],
+                            $appointment['id_users_provider'],
+                        );
+                    }
+
+                    // Jitsi integration: if enabled and meeting_link is empty, generate a Jitsi meeting link
+                    if (setting('jitsi_enabled') === '1' && empty($appointment['meeting_link'])) {
+                        $appointment['meeting_link'] = $this->jitsi_client->generate_link();
+                    }
+
+                    $this->appointments_model->only($appointment, $this->allowed_appointment_fields);
+
+                    $this->appointments_model->optional($appointment, $this->optional_appointment_fields);
+
+                    $appointment['id'] = $notify_users ? Appointment_notification_outbox::withIntent('save', $manage_mode, '',
+                        fn() => $this->appointments_model->save($appointment)) : $this->appointments_model->save($appointment);
+                } finally {
+                    Caldav_journal::unlock();
                 }
-
-                // Jitsi integration: if enabled and meeting_link is empty, generate a Jitsi meeting link
-                if (setting('jitsi_enabled') === '1' && empty($appointment['meeting_link'])) {
-                    $appointment['meeting_link'] = $this->jitsi_client->generate_link();
-                }
-
-                $this->appointments_model->only($appointment, $this->allowed_appointment_fields);
-
-                $this->appointments_model->optional($appointment, $this->optional_appointment_fields);
-
-                $appointment['id'] = $this->appointments_model->save($appointment);
             }
 
             if (empty($appointment['id'])) {
@@ -553,7 +563,12 @@ class Calendar extends EA_Controller
             ];
 
             // Delete appointment record from the database.
-            $this->appointments_model->delete($appointment_id);
+            if ($notify_users) {
+                Appointment_notification_outbox::withIntent('delete', true, $cancellation_reason,
+                    fn() => $this->appointments_model->delete($appointment_id));
+            } else {
+                $this->appointments_model->delete($appointment_id);
+            }
 
             if ($notify_users) {
                 $this->notifications->notify_appointment_deleted(

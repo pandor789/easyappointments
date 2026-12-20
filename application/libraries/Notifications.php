@@ -18,6 +18,9 @@
  *
  * @package Libraries
  */
+require_once APPPATH . 'libraries/Appointment_notification_outbox.php';
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Notifications
 {
     /**
@@ -61,6 +64,22 @@ class Notifications
         array $settings,
         bool $manage_mode = false,
     ): void {
+        if (!empty($provider['settings']['google_sync']) && empty($provider['settings']['caldav_sync'])) {
+            $this->send_appointment_saved_now($appointment, $service, $provider, $customer, $settings, $manage_mode);
+            return;
+        }
+        Appointment_notification_outbox::enqueue($appointment, 'save', $manage_mode);
+    }
+
+    public function send_appointment_saved_now(
+        array $appointment,
+        array $service,
+        array $provider,
+        array $customer,
+        array $settings,
+        bool $manage_mode = false,
+    ): bool {
+        $failed = false;
         try {
             $current_language = config('language');
 
@@ -96,6 +115,7 @@ class Notifications
                         $customer['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-saved to customer', $appointment['id'] ?? null);
                 }
             }
@@ -127,6 +147,7 @@ class Notifications
                         $provider['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-saved to provider', $appointment['id'] ?? null);
                 }
             }
@@ -159,6 +180,7 @@ class Notifications
                         $admin['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-saved to admin', $appointment['id'] ?? null);
                 }
             }
@@ -195,15 +217,18 @@ class Notifications
                         $secretary['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-saved to secretary', $appointment['id'] ?? null);
                 }
             }
         } catch (Throwable $e) {
+            $failed = true;
             $this->log_exception($e, 'appointment-saved (general exception)', $appointment['id'] ?? null);
         } finally {
             config(['language' => $current_language ?? 'english']);
             $this->CI->lang->load('translations');
         }
+        return !$failed;
     }
 
     /**
@@ -223,6 +248,22 @@ class Notifications
         array $settings,
         string $cancellation_reason = '',
     ): void {
+        if (!empty($provider['settings']['google_sync']) && empty($provider['settings']['caldav_sync'])) {
+            $this->send_appointment_deleted_now($appointment, $service, $provider, $customer, $settings, $cancellation_reason);
+            return;
+        }
+        Appointment_notification_outbox::enqueue($appointment, 'delete', true, $cancellation_reason);
+    }
+
+    public function send_appointment_deleted_now(
+        array $appointment,
+        array $service,
+        array $provider,
+        array $customer,
+        array $settings,
+        string $cancellation_reason = '',
+    ): bool {
+        $failed = false;
         try {
             $current_language = config('language');
 
@@ -248,6 +289,7 @@ class Notifications
                         $provider['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-deleted to provider', $appointment['id'] ?? null);
                 }
             }
@@ -272,6 +314,7 @@ class Notifications
                         $customer['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-deleted to customer', $appointment['id'] ?? null);
                 }
             }
@@ -299,6 +342,7 @@ class Notifications
                         $admin['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-deleted to admin', $appointment['id'] ?? null);
                 }
             }
@@ -330,10 +374,12 @@ class Notifications
                         $secretary['timezone'],
                     );
                 } catch (Throwable $e) {
+                    $failed = true;
                     $this->log_exception($e, 'appointment-deleted to secretary', $appointment['id'] ?? null);
                 }
             }
         } catch (Throwable $e) {
+            $failed = true;
             log_message(
                 'error',
                 'Notifications - Could not email cancellation details of appointment (' .
@@ -346,6 +392,7 @@ class Notifications
             config(['language' => $current_language ?? 'english']);
             $this->CI->lang->load('translations');
         }
+        return !$failed;
     }
 
     private function log_exception(Throwable $e, string $message, ?int $appointment_id): void

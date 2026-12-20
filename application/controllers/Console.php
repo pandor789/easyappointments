@@ -156,6 +156,44 @@ class Console extends EA_Controller
         }
     }
 
+    /** Execute the durable email worker frequently (e.g. every 15 seconds). */
+    public function appointment_notifications(): void
+    {
+        Appointment_notification_outbox::process();
+    }
+
+    /** Inspect email jobs without exposing customer data or cancellation reasons. */
+    public function appointment_notification_status(): void
+    {
+        $rows = $this->db->select('appointment_id,provider_id,kind,state,verified_at,updated_at')
+            ->where_in('state', ['waiting', 'verified', 'sending', 'uncertain'])
+            ->get('appointment_notification_outbox')->result_array();
+        response(json_encode($rows, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
+    }
+
+    /** Show pending and conflicted journal rows for a provider (no credentials or event content). */
+    public function caldav_journal(string $provider_id): void
+    {
+        $provider = $this->providers_model->find((int) $provider_id);
+        $rows = array_values(array_filter(Caldav_journal::entries($provider),
+            fn($row) => in_array($row['state'], ['pending', 'conflict'], true)));
+        response(json_encode(array_map(fn($row) => array_intersect_key($row, array_flip([
+            'appointment_id', 'uid', 'state', 'action', 'attempts', 'retry_at', 'reason', 'updated_at',
+        ])), $rows), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
+    }
+
+    /** Explicitly choose the local or remote revision of a conflicted record. */
+    public function caldav_resolve(string $provider_id, string $appointment_id, string $choice): void
+    {
+        $provider = $this->providers_model->find((int) $provider_id);
+        if (empty($provider['settings']['caldav_sync'])) {
+            throw new RuntimeException('Calendar source is disabled.');
+        }
+        Caldav_journal::resolve($provider, (int) $appointment_id, $choice);
+        $state = Caldav_journal::row($provider, (int) $appointment_id);
+        response('CalDAV journal state: ' . ($state['state'] ?? 'released') . PHP_EOL);
+    }
+
     /**
      * Clean up old customer data based on data retention settings.
      *
@@ -201,6 +239,8 @@ class Console extends EA_Controller
             '⇾ php index.php console install',
             '⇾ php index.php console backup',
             '⇾ php index.php console sync',
+            '⇾ php index.php console caldav_journal <provider_id>',
+            '⇾ php index.php console caldav_resolve <provider_id> <appointment_id> <local|remote>',
             '⇾ php index.php console cleanup    (cleans sessions, logs, cache, and customer data)',
             '',
             '',
@@ -209,3 +249,4 @@ class Console extends EA_Controller
         response(implode(PHP_EOL, $help));
     }
 }
+
