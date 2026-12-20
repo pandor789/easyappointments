@@ -144,7 +144,7 @@ class Availability
         $blocked_periods = $this->CI->blocked_periods_model->get_for_period($date, $date);
 
         $periods = $this->remove_breaks($date, $periods, $date_working_plan['breaks']);
-        $periods = $this->remove_unavailability_events($periods, $unavailability_events);
+        $periods = $this->remove_unavailability_events($periods, array_merge($unavailability_events, Caldav_journal::busyIntervals($provider)));
         $periods = $this->remove_unavailability_events($periods, $blocked_periods);
 
         $hours = [];
@@ -375,6 +375,7 @@ class Availability
                 $this->CI->appointments_model->get($where),
                 $this->CI->unavailabilities_model->get($where),
                 $this->CI->blocked_periods_model->get_for_period($date, $date),
+                Caldav_journal::busyIntervals($provider),
             ),
         );
 

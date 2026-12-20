@@ -114,6 +114,19 @@
         <button type="button" class="btn-close" id="sync-alert-close" aria-label="<?= lang('close') ?>"></button>
     </div>
 
+    <details id="caldav-conflict-panel" class="alert alert-warning mb-3 d-none"
+             data-list-url="<?= html_escape(site_url('caldav/conflicts')) ?>"
+             data-edit-url="<?= html_escape(site_url('calendar/reschedule')) ?>"
+             data-edit-label="<?= config('language') === 'french' ? 'Modifier / annuler le rendez-vous' : 'Edit / cancel appointment' ?>">
+        <summary><span id="caldav-conflict-count"></span>
+            <?= config('language') === 'french' ? ' conflit(s) CalDAV à traiter' : ' CalDAV conflict(s) to review' ?>
+        </summary>
+        <p class="mt-2 mb-1"><?= config('language') === 'french'
+            ? 'Seuls les rendez-vous Easy!Appointments peuvent être replanifiés ou annulés. Les événements externes restent inchangés.'
+            : 'Only Easy!Appointments appointments can be rescheduled or cancelled. External events stay unchanged.' ?></p>
+        <ul class="mb-0" id="caldav-conflict-list"></ul>
+    </details>
+
     <div id="calendar">
         <!-- Dynamically Generated Content -->
     </div>

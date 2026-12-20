@@ -250,9 +250,11 @@ class Caldav extends EA_Controller
                     continue; // Outbox owns this record until the retry succeeds.
                 }
                 if ($journal && $journal['state'] === 'conflict' && $journal['action'] !== 'review') {
-                    continue; // Do not receive over a conflicting local change.
+                    Caldav_journal::reconcileConflict($provider, $local_event, $journal);
+                    continue;
                 }
-                if ($journal && $journal['local_hash'] && $journal['local_hash'] !== Caldav_journal::localHash($local_event)) {
+                if ($journal && $journal['state'] !== 'conflict' && $journal['ownership'] === 'owned' &&
+                    $journal['local_hash'] && $journal['local_hash'] !== Caldav_journal::localHash($local_event)) {
                     Caldav_journal::queue($provider, $local_event);
                     continue;
                 }
@@ -327,16 +329,16 @@ class Caldav extends EA_Controller
                 }
 
                 if (
-                    $time_changed &&
                     !$local_event['is_unavailability'] &&
-                    $CI->appointments_model->has_provider_conflict(
-                        (int) $provider['id'],
-                        $caldav_event['start_datetime'],
-                        $caldav_event['end_datetime'],
-                        (int) $local_event['id'],
-                    )
+                    (Caldav_journal::remoteOverlap($provider, $caldav_event, $local_event['id_caldav_calendar']) ||
+                        ($time_changed && $CI->appointments_model->has_provider_conflict(
+                            (int) $provider['id'],
+                            $caldav_event['start_datetime'],
+                            $caldav_event['end_datetime'],
+                            (int) $local_event['id'],
+                        )))
                 ) {
-                    Caldav_journal::review($provider, $local_event, 'remote_time_conflict');
+                    Caldav_journal::review($provider, $local_event, $time_changed ? 'remote_time_conflict' : 'external_overlap', $caldav_event);
                     $review_count++;
                     log_message(
                         'error',
@@ -523,6 +525,39 @@ class Caldav extends EA_Controller
             if ($locked) {
                 Caldav_journal::unlock();
             }
+        }
+    }
+
+    /** Read-only secondary queue; appointment editing/cancellation uses existing authorized UI. */
+    public function conflicts(string $provider_id): void
+    {
+        try {
+            method('get');
+            if (!session('user_id') || !can_manage_provider((int) $provider_id)) {
+                json_response(['success' => false], 403);
+                return;
+            }
+            $provider = $this->providers_model->find((int) $provider_id);
+            $result = [];
+            if (!empty($provider['settings']['caldav_sync'])) {
+                foreach (Caldav_journal::entries($provider) as $row) {
+                    if ($row['state'] !== 'conflict') {
+                        continue;
+                    }
+                    $appointment = $this->db->get_where('appointments', ['id' => $row['appointment_id'],
+                        'id_users_provider' => $provider_id, 'is_unavailability' => false])->row_array();
+                    $result[] = [
+                        'appointment_id' => (int) $row['appointment_id'], 'reason' => $row['reason'],
+                        'start' => $appointment['start_datetime'] ?? null,
+                        'end' => $appointment['end_datetime'] ?? null,
+                        'remote_start' => $row['remote_start'], 'remote_end' => $row['remote_end'],
+                        'hash' => $appointment['hash'] ?? null,
+                    ];
+                }
+            }
+            json_response(['success' => true, 'conflicts' => $result]);
+        } catch (Throwable $e) {
+            json_exception($e);
         }
     }
 

@@ -31,6 +31,8 @@ use Sabre\VObject\Reader;
  *
  * @package Libraries
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Caldav_revision_conflict extends RuntimeException {}
 
 class Caldav_sync
@@ -99,6 +101,7 @@ class Caldav_sync
 
             $caldav_event_id =
                 $appointment['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($appointment['id']);
+            Caldav_journal::assertOwned($provider, $caldav_event_id, (int) $appointment['id']);
 
             $this->put_event(
                 $client,
@@ -142,6 +145,7 @@ class Caldav_sync
 
             $caldav_event_id =
                 $unavailability['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($unavailability['id']);
+            Caldav_journal::assertOwned($provider, $caldav_event_id, (int) $unavailability['id']);
 
             $this->put_event(
                 $client,
@@ -170,6 +174,7 @@ class Caldav_sync
      */
     public function delete_event(array $provider, string $caldav_event_id, ?string $expected_etag = null): void
     {
+        Caldav_journal::assertOwned($provider, $caldav_event_id);
         if (str_contains($caldav_event_id, '-RECURRENCE-')) {
             throw new RuntimeException('An occurrence of a recurring CalDAV event cannot be deleted independently.');
         }

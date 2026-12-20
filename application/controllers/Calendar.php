@@ -18,6 +18,8 @@
  *
  * @package Controllers
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Calendar extends EA_Controller
 {
     public array $allowed_customer_fields = [
@@ -424,7 +426,9 @@ class Calendar extends EA_Controller
                     $exclude_appointment_id,
                 );
 
-                if ($has_conflict && !$force_save) {
+                $slot_provider = $this->providers_model->find((int) $appointment['id_users_provider']);
+                $external_conflict = Caldav_journal::blocksBooking($slot_provider, $appointment);
+                if ($external_conflict || ($has_conflict && !$force_save)) {
                     json_response([
                         'success' => false,
                         'conflict' => true,

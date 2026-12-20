@@ -569,7 +569,7 @@ class Booking extends EA_Controller
             // Hold the same lock as the CalDAV worker during the final availability check and record write.
             Caldav_journal::lock();
             try {
-                if (!$this->check_datetime_availability($appointment)) {
+                if (!$this->check_datetime_availability($appointment) || Caldav_journal::blocksBooking($provider, $appointment)) {
                     throw new RuntimeException(lang('requested_hour_is_unavailable'));
                 }
                 $appointment_id = $this->appointments_model->save($appointment);

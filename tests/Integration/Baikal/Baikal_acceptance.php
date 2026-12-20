@@ -319,42 +319,66 @@ class Baikal_acceptance extends EA_Controller
         $this->checkBusy('multiday-ci', $this->day(10, '13:00:00'), $this->day(12, '13:00:00'));
         $this->passed('Real Baikal rejects stale conditional PUT and DELETE');
 
-        // A local and remote edit between synchronization cycles must never silently win.
+        // A concurrent edit of the same owned appointment takes the remote slot when safe.
         $appointment = $this->appointments_model->find($id);
         $appointment['start_datetime'] = $this->day(5, '09:00:00');
         $appointment['end_datetime'] = $this->day(5, '09:30:00');
         $this->appointments_model->save($appointment);
         $this->move($href, $this->day(5, '11:00:00'), $this->day(5, '11:30:00'));
-        $this->sync(false, 'manual review');
-        $state = Caldav_journal::row($this->provider, $id);
-        $this->verify($state['state'] === 'conflict' && $state['action'] === 'save', 'Simultaneous edits were not persisted as a conflict.');
-        $this->verify($this->appointments_model->find($id)['start_datetime'] === $this->day(5, '09:00:00') &&
-            $this->caldav_sync->get_event($this->provider, $uid)['start_datetime'] === $this->day(5, '11:00:00'),
-            'One side of the conflict was overwritten.');
-        $this->sync(false, 'manual review');
-        $this->load->library('availability');
-        $this->verify(Caldav_journal::hasUnsettled($this->provider) &&
-            $this->availability->get_available_hours($this->today->modify('+5 days')->format('Y-m-d'), $service, $this->provider) === [],
-            'Conflicted provider still offers new public booking slots.');
-        Caldav_journal::resolve($this->provider, $id, 'remote');
+        $tag = $this->remote->get($href)->getHeaderLine('ETag');
         $this->sync();
         $this->verify($this->appointments_model->find($id)['start_datetime'] === $this->day(5, '11:00:00') &&
-            Caldav_journal::row($this->provider, $id)['state'] === 'clean', 'Choosing remote did not resolve conflict.');
-        $this->passed('Concurrent local and remote edits persist, block public booking, and resolve explicitly');
+            Caldav_journal::row($this->provider, $id)['state'] === 'clean' &&
+            $this->remote->get($href)->getHeaderLine('ETag') === $tag,
+            'Safe remote convergence failed or rewrote the remote resource.');
+        $this->passed('Concurrent edits converge automatically on the safe remote time without DAV write');
 
+        // New external event overlaps an already confirmed appointment: flag only that record.
+        $collisionUid = 'external-priority-ci';
+        $collisionHref = 'external-priority.ics';
+        $this->put($collisionHref, $this->calendar($collisionUid, $this->day(5, '11:00:00'), $this->day(5, '12:00:00')));
+        $externalTag = $this->remote->get($collisionHref)->getHeaderLine('ETag');
+        $this->sync(false, 'manual review');
+        $state = Caldav_journal::row($this->provider, $id);
+        $this->verify($state['state'] === 'conflict' && $state['reason'] === 'external_overlap' &&
+            !Caldav_journal::hasUnsettled($this->provider) &&
+            count(Caldav_journal::busyIntervals($this->provider)) === 1,
+            'A real overlap did not create an appointment-scoped conflict.');
+        $external = $this->checkBusy($collisionUid, $this->day(5, '11:00:00'), $this->day(5, '12:00:00'));
+        $this->verify($this->appointments_model->find($id)['start_datetime'] === $this->day(5, '11:00:00'),
+            'Confirmed appointment was silently moved.');
+        $rejected = false;
+        try {
+            $external['notes'] = 'attempted local external edit';
+            $this->unavailabilities_model->save($external);
+        } catch (RuntimeException $e) {
+            $rejected = true;
+        }
+        $this->verify($rejected && $this->remote->get($collisionHref)->getHeaderLine('ETag') === $externalTag,
+            'External projection could be edited.');
+        $rejected = false;
+        try {
+            $this->caldav_sync->delete_event($this->provider, $collisionUid, $externalTag);
+        } catch (RuntimeException $e) {
+            $rejected = true;
+        }
+        $this->verify($rejected && $this->remote->get($collisionHref)->getHeaderLine('ETag') === $externalTag,
+            'External DAV resource could be deleted.');
+        // Administrative reschedule to a free slot resolves only the EA appointment.
         $appointment = $this->appointments_model->find($id);
         $appointment['start_datetime'] = $this->day(5, '15:00:00');
         $appointment['end_datetime'] = $this->day(5, '15:30:00');
         $this->appointments_model->save($appointment);
-        $this->move($href, $this->day(5, '16:00:00'), $this->day(5, '16:30:00'));
-        $this->sync(false, 'manual review');
-        Caldav_journal::resolve($this->provider, $id, 'local');
         $this->sync();
         $this->verify($this->caldav_sync->get_event($this->provider, $uid)['start_datetime'] === $this->day(5, '15:00:00') &&
-            Caldav_journal::row($this->provider, $id)['state'] === 'clean', 'Choosing local did not resolve conflict.');
-        $this->passed('Explicit local resolution writes against the selected current remote ETag');
+            Caldav_journal::row($this->provider, $id)['state'] === 'clean' &&
+            $this->remote->get($collisionHref)->getHeaderLine('ETag') === $externalTag,
+            'Administrative rescheduling failed or modified the external event.');
+        $this->remove($collisionHref);
+        $this->sync();
+        $this->passed('Real overlap is scoped, external event is read-only, administrator can select a free slot');
 
-        // A local cancellation conflicting with a newer Baikal revision must preserve the remote resource.
+        // A local cancellation conflicting with a newer Baikal revision removes only the EA-owned mirror.
         $deleteId = $this->appointments_model->save([
             'start_datetime' => $this->day(16, '10:00:00'), 'end_datetime' => $this->day(16, '10:30:00'),
             'id_users_provider' => $this->provider['id'], 'id_users_customer' => $customer['id'],
@@ -366,15 +390,10 @@ class Baikal_acceptance extends EA_Controller
         $this->move(rawurlencode($deleteUid) . '.ics', $this->day(16, '11:00:00'), $this->day(16, '11:30:00'));
         $this->appointments_model->delete($deleteId);
         $this->synchronization->sync_appointment_deleted($toDelete, $this->provider);
-        $this->sync(false, 'manual review');
-        $this->verify(Caldav_journal::row($this->provider, $deleteId)['state'] === 'conflict' &&
-            $this->caldav_sync->get_event($this->provider, $deleteUid) !== null && $this->busy($deleteUid) === [],
-            'Conflicted tombstone lost a remote event or reimported a cancelled appointment.');
-        Caldav_journal::resolve($this->provider, $deleteId, 'local');
         $this->sync();
         $this->verify($this->caldav_sync->get_event($this->provider, $deleteUid) === null &&
-            Caldav_journal::row($this->provider, $deleteId)['state'] === 'deleted', 'Explicit deletion resolution failed.');
-        $this->passed('Conflicting deletion retains tombstone and remote event until explicit resolution');
+            Caldav_journal::row($this->provider, $deleteId)['state'] === 'deleted', 'Owned cancellation reconciliation failed.');
+        $this->passed('Explicit local cancellation automatically removes only the owned mirror after revision check');
 
         // Remote client appointment cancellation and disappearance never delete the local business record.
         $remote = $this->remote->get($href);

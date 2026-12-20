@@ -23,6 +23,45 @@ App.Pages.Calendar = (function () {
      * Add the page event listeners.
      */
     function addEventListeners() {
+        const $conflicts = $('#caldav-conflict-panel');
+        let requestGeneration = 0;
+        function refreshConflicts() {
+            const generation = ++requestGeneration;
+            const providerId = $('#select-filter-item').val();
+            const provider = (vars('available_providers') || []).find((item) => Number(item.id) === Number(providerId));
+            if (!provider || !Number(providerId)) {
+                $conflicts.addClass('d-none');
+                return;
+            }
+            $.getJSON($conflicts.attr('data-list-url') + '/' + encodeURIComponent(providerId))
+                .done((response) => {
+                    if (generation !== requestGeneration || !response.success) {
+                        return;
+                    }
+                    const conflicts = response.conflicts || [];
+                    const $list = $('#caldav-conflict-list').empty();
+                    $('#caldav-conflict-count').text(conflicts.length);
+                    conflicts.forEach((conflict) => {
+                        const $item = $('<li>').text(
+                            '#' + conflict.appointment_id + ' — ' + (conflict.start || '') +
+                            ' – ' + (conflict.end || '') + ' · ' + (conflict.remote_start || '') +
+                            ' – ' + (conflict.remote_end || '') + ' (' + conflict.reason + ') ',
+                        );
+                        if (conflict.hash) {
+                            $('<a>')
+                                .attr('href', $conflicts.attr('data-edit-url') + '/' + encodeURIComponent(conflict.hash))
+                                .text($conflicts.attr('data-edit-label'))
+                                .appendTo($item);
+                        }
+                        $list.append($item);
+                    });
+                    $conflicts.toggleClass('d-none', conflicts.length === 0);
+                });
+        }
+        $('#select-filter-item').on('change', refreshConflicts);
+        refreshConflicts();
+        window.setInterval(refreshConflicts, 15000);
+
         const $calendarPage = $('#calendar-page');
 
         $calendarPage.on('click', '#toggle-fullscreen', (event) => {

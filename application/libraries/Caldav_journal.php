@@ -112,7 +112,7 @@ class Caldav_journal
         return $row['id_caldav_calendar'] ?: 'ea-' . md5((string) $row['id']);
     }
 
-    private static function enqueue(array $local, array $settings, string $action): void
+    private static function enqueue(array $local, array $settings, string $action, bool $explicit = false): void
     {
         $uid = self::uid($local);
         if (str_contains($uid, '-RECURRENCE-')) {
@@ -120,10 +120,18 @@ class Caldav_journal
         }
         $key = self::key((int) $local['id_users_provider'], self::source($settings), (int) $local['id']);
         $prior = self::db()->get_where('caldav_journal', $key)->row_array();
-        // Keep unresolved conflicts sticky, even when another local edit or deletion is made.
+        $ownership = $prior['ownership'] ?? ($local['id_caldav_calendar'] ? 'legacy' : 'owned');
+        if ($ownership !== 'owned') {
+            throw new RuntimeException('Imported or unverified calendar events are read-only.');
+        }
+        // A newly selected slot or cancellation is an explicit decision on the EA record.
         $conflict = ($prior['state'] ?? '') === 'conflict';
+        if ($conflict && $explicit && $action === 'save') {
+            $action = 'replan';
+        }
+        $conflict = $conflict && !$explicit;
         self::write($key, [
-            'uid' => $prior['uid'] ?? $uid,
+            'uid' => $prior['uid'] ?? $uid, 'ownership' => $ownership,
             'state' => $conflict ? 'conflict' : 'pending',
             'action' => $action,
             'attempts' => 0, 'retry_at' => null,
@@ -150,6 +158,15 @@ class Caldav_journal
             }
             $began = true;
             $before = $id ? self::local($id) : null;
+            if ($before && $before['id_caldav_calendar']) {
+                $oldSettings = self::settings((int) $before['id_users_provider']);
+                if ($oldSettings) {
+                    $old = self::row(['id' => $before['id_users_provider'], 'settings' => $oldSettings], (int) $before['id']);
+                    if (($old['ownership'] ?? 'legacy') !== 'owned') {
+                        throw new RuntimeException('Imported or unverified calendar events are read-only.');
+                    }
+                }
+            }
             $result = $write();
             $after = $result ? self::local((int) $result) : ($id ? self::local($id) : null);
 
@@ -158,7 +175,7 @@ class Caldav_journal
             if ($before && (!$after || $before['id_users_provider'] != $after['id_users_provider'])) {
                 $oldSettings = self::settings((int) $before['id_users_provider']);
                 if ($oldSettings) {
-                    self::enqueue($before, $oldSettings, 'delete');
+                    self::enqueue($before, $oldSettings, 'delete', true);
                 }
                 if ($after) {
                     if (!$db->update('appointments', ['id_caldav_calendar' => null], ['id' => $after['id']])) {
@@ -171,7 +188,9 @@ class Caldav_journal
             if ($after && (!$before || self::localHash($before) !== self::localHash($after))) {
                 $newSettings = self::settings((int) $after['id_users_provider']);
                 if ($newSettings) {
-                    self::enqueue($after, $newSettings, 'save');
+                    self::enqueue($after, $newSettings, 'save', $before && (
+                        $before['start_datetime'] !== $after['start_datetime'] ||
+                        $before['end_datetime'] !== $after['end_datetime']));
                 }
             }
 
@@ -195,22 +214,27 @@ class Caldav_journal
         self::enqueue($local, $provider['settings'], 'save');
     }
 
-    public static function ack(array $provider, array $local, ?string $etag): void
+    public static function ack(array $provider, array $local, ?string $etag, ?string $ownership = null): void
     {
         if (!$etag) {
             throw new RuntimeException('Remote calendar revision is missing an ETag.');
         }
+        $prior = self::row($provider, (int) $local['id']);
         self::write(self::key((int) $provider['id'], self::source($provider['settings']), (int) $local['id']), [
+            'ownership' => $ownership ?? $prior['ownership'] ?? 'legacy',
+            'remote_start' => null, 'remote_end' => null,
             'uid' => self::uid($local), 'local_hash' => self::localHash($local), 'remote_etag' => $etag,
             'state' => 'clean', 'action' => null, 'attempts' => 0, 'retry_at' => null, 'reason' => null,
         ]);
     }
 
-    public static function review(array $provider, array $local, string $reason): void
+    public static function review(array $provider, array $local, string $reason, ?array $remote = null): void
     {
         $prior = self::row($provider, (int) $local['id']);
         self::write(self::key((int) $provider['id'], self::source($provider['settings']), (int) $local['id']), [
             'uid' => self::uid($local), 'state' => 'conflict',
+            'remote_start' => $remote['start_datetime'] ?? $local['start_datetime'],
+            'remote_end' => $remote['end_datetime'] ?? $local['end_datetime'],
             'action' => $prior['action'] ?? 'review', 'reason' => $reason, 'retry_at' => null,
         ]);
     }
@@ -268,7 +292,7 @@ class Caldav_journal
         if (!$revision || $revision['event'] !== $reported) {
             throw new RuntimeException('Remote event changed while importing; retry the complete report.');
         }
-        self::ack($provider, $local, $revision['etag']);
+        self::ack($provider, $local, $revision['etag'], 'projection');
     }
 
     public static function assertNoUnsettled(array $provider): void
@@ -288,14 +312,76 @@ class Caldav_journal
         if (empty($provider['settings']['caldav_sync']) || !self::db()->table_exists('caldav_journal')) {
             return false;
         }
-        // Fail closed on review or queued operations. A moved remote event can
-        // occupy a different slot than the local record until it is reconciled.
         foreach (self::entries($provider) as $row) {
-            if (in_array($row['state'], ['pending', 'conflict'], true)) {
+            if ($row['state'] === 'pending' || ($row['state'] === 'conflict' &&
+                !self::scoped($row))) {
+                return true; // Transport failure/unknown interval: fail closed.
+            }
+        }
+        return false;
+    }
+
+    private static function scoped(array $row): bool
+    {
+        return !empty($row['remote_start']) && !empty($row['remote_end']) &&
+            in_array($row['reason'], ['remote_time_conflict', 'external_overlap', 'remote_cancelled_or_missing'], true);
+    }
+
+    public static function busyIntervals(array $provider): array
+    {
+        if (empty($provider['settings']['caldav_sync']) || !self::db()->table_exists('caldav_journal')) {
+            return [];
+        }
+        $busy = [];
+        foreach (self::entries($provider) as $row) {
+            if ($row['state'] === 'conflict' && self::scoped($row)) {
+                $busy[] = ['start_datetime' => $row['remote_start'], 'end_datetime' => $row['remote_end']];
+            }
+        }
+        return $busy;
+    }
+
+    public static function assertOwned(array $provider, string $uid, ?int $id = null): void
+    {
+        foreach (self::entries($provider) as $row) {
+            if ($row['uid'] === $uid && $row['ownership'] === 'owned' &&
+                ($id === null || (int) $row['appointment_id'] === $id)) {
+                return;
+            }
+        }
+        throw new RuntimeException('CalDAV resource is not owned by Easy!Appointments.');
+    }
+
+    /** Inspect actual DAV occupancy, not just yesterday's local projection. */
+    public static function remoteOverlap(array $provider, array $local, ?string $ownUid = null): bool
+    {
+        if (empty($provider['settings']['caldav_sync'])) {
+            return false;
+        }
+        $CI = get_instance();
+        $CI->load->library('caldav_sync');
+        $events = $CI->caldav_sync->get_sync_events($provider, $local['start_datetime'], $local['end_datetime']);
+        foreach ($events as $event) {
+            if ($event['id'] === $ownUid || $event['status'] === 'CANCELLED' ||
+                strcasecmp($event['transparency'] ?? 'OPAQUE', 'TRANSPARENT') === 0) {
+                continue;
+            }
+            if ($event['start_datetime'] < $local['end_datetime'] &&
+                $event['end_datetime'] > $local['start_datetime'] &&
+                $event['start_datetime'] < $event['end_datetime']) {
                 return true;
             }
         }
         return false;
+    }
+
+    public static function blocksBooking(array $provider, array $local): bool
+    {
+        if (empty($provider['settings']['caldav_sync'])) {
+            return false;
+        }
+        $state = !empty($local['id']) ? self::row($provider, (int) $local['id']) : null;
+        return self::remoteOverlap($provider, $local, ($state['ownership'] ?? '') === 'owned' ? $state['uid'] : null);
     }
 
     /**
@@ -322,7 +408,11 @@ class Caldav_journal
             if ($local && (int) $local['id_users_provider'] !== (int) $provider['id']) {
                 $local = null;
             }
+            self::assertOwned($provider, $state['uid'], $id);
             if ($choice === 'local') {
+                if ($local && self::remoteOverlap($provider, $local, $state['uid'])) {
+                    throw new RuntimeException('Choose a new free slot; the external event is read-only.');
+                }
                 // Local deletion is intentional only if a tombstone exists.
                 if (!$local && !in_array($state['action'], ['delete', null], true)) {
                     throw new RuntimeException('Missing local record without a deletion intent.');
@@ -354,10 +444,12 @@ class Caldav_journal
             if (!$event || $event['status'] === 'CANCELLED' || str_contains($event['id'], '-RECURRENCE-')) {
                 throw new RuntimeException('Cancel or edit the local record explicitly before resolving this conflict.');
             }
-            if (!$local['is_unavailability'] && $CI->appointments_model->has_provider_conflict(
-                (int) $provider['id'], $event['start_datetime'], $event['end_datetime'], $id,
-            )) {
-                throw new RuntimeException('Remote interval still overlaps another local record.');
+            if (!$local['is_unavailability'] && (self::remoteOverlap($provider, $event, $state['uid']) ||
+                $CI->appointments_model->has_provider_conflict(
+                    (int) $provider['id'], $event['start_datetime'], $event['end_datetime'], $id,
+                ))) {
+                self::review($provider, $local, 'remote_time_conflict', $event);
+                return;
             }
             $model = $local['is_unavailability'] ? $CI->unavailabilities_model : $CI->appointments_model;
             $local['start_datetime'] = $event['start_datetime'];
@@ -375,6 +467,35 @@ class Caldav_journal
         } finally {
             self::unlock();
         }
+    }
+
+    /** Recover safe same-record conflicts automatically, never by rewriting an external event. */
+    public static function reconcileConflict(array $provider, array $local, array $state): bool
+    {
+        if ($state['ownership'] !== 'owned' || !in_array($state['action'], ['save', 'replan'], true)) {
+            return false;
+        }
+        if ($state['reason'] === 'external_overlap') {
+            if (self::remoteOverlap($provider, $local, $state['uid'])) {
+                return true; // Real collision stays visible; never displace a confirmed booking.
+            }
+            self::write(['id' => $state['id']], ['state' => 'pending', 'retry_at' => null, 'reason' => null]);
+            self::flush($provider, (int) $local['id'], false);
+            return true;
+        }
+        if (!$state['remote_etag']) {
+            return false; // No common revision: do not infer ownership of an existing resource.
+        }
+        $revision = get_instance()->caldav_sync->get_event_revision($provider, $state['uid']);
+        if (!$revision || $revision['event']['status'] === 'CANCELLED') {
+            self::review($provider, $local, 'remote_cancelled_or_missing', $revision['event'] ?? null);
+            return true;
+        }
+        if (str_contains($revision['event']['id'], '-RECURRENCE-')) {
+            return false;
+        }
+        self::resolve($provider, (int) $local['id'], 'remote');
+        return true;
     }
 
     public static function atomicRemote(callable $fn): void
@@ -484,6 +605,7 @@ class Caldav_journal
     {
         $CI = get_instance();
         $local = self::local((int) $row['appointment_id']);
+        self::assertOwned($provider, $row['uid'], (int) $row['appointment_id']);
         $remote = $CI->caldav_sync->get_event_revision($provider, $row['uid']);
 
         if ($row['action'] === 'delete') {
@@ -491,10 +613,11 @@ class Caldav_journal
                 self::completeDelete($row);
                 return;
             }
-            if (!$row['remote_etag'] || $remote['etag'] !== $row['remote_etag']) {
-                throw new Caldav_revision_conflict('Cannot delete an unverified or changed remote revision.');
+            if (!$row['remote_etag']) {
+                throw new Caldav_revision_conflict('Cannot delete an unverified remote revision.');
             }
-            $CI->caldav_sync->delete_event($provider, $row['uid'], $row['remote_etag']);
+            // Customer/admin explicitly cancelled an owned mirror. No external event is modified.
+            $CI->caldav_sync->delete_event($provider, $row['uid'], $remote['etag']);
             self::completeDelete($row);
             return;
         }
@@ -503,7 +626,15 @@ class Caldav_journal
             throw new Caldav_revision_conflict('Local record is no longer owned by this calendar.');
         }
 
+        if (!$local['is_unavailability'] && self::remoteOverlap($provider, $local, $row['uid'])) {
+            self::review($provider, $local, 'external_overlap', $remote['event'] ?? $local);
+            return;
+        }
         $mapped = $local['id_caldav_calendar'];
+        if ($row['action'] === 'replan' && $row['remote_etag'] && $remote) {
+            // Explicit reschedule after an administrative conflict; use the current verified revision.
+            $row['remote_etag'] = $remote['etag'];
+        }
         if ($row['remote_etag'] !== null) {
             if (!$remote || $remote['etag'] !== $row['remote_etag']) {
                 throw new Caldav_revision_conflict('Remote changed since the common revision.');
