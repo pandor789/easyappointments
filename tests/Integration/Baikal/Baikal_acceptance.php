@@ -475,12 +475,36 @@ class Baikal_acceptance extends EA_Controller
             'Customer management link missing from delivered email.');
         $this->passed('Verified delay: no mail before 30 seconds; real SMTP email contains customer management link');
 
-        // Multiple edits coalesce; actual external overlap prevents the confirmation.
+        // Use the actual emailed link and public HTTP endpoints, without a back-office session.
+        $link = trusted_site_url('booking/reschedule/' . $appointment['hash']);
+        $this->verify(str_contains(($body['HTML'] ?? '') . ($body['Text'] ?? ''), $link) &&
+            str_starts_with($link, 'http://127.0.0.1:8082/'), 'Email did not contain the isolated HTTP link.');
+        $web = new Client(['base_uri' => 'http://127.0.0.1:8082/index.php/', 'cookies' => true,
+            'timeout' => 20, 'http_errors' => false]);
+        $this->provider['settings']['working_plan'] = json_encode(array_fill_keys(
+            ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],
+            ['start' => '08:00', 'end' => '18:00', 'breaks' => []]), JSON_THROW_ON_ERROR);
+        $this->providers_model->save($this->provider);
+        setting(['disable_booking' => '0', 'require_captcha' => '0', 'display_terms_and_conditions' => '0',
+            'display_privacy_policy' => '0']);
+        $page = $web->get($link);
+        $this->verify($page->getStatusCode() === 200 && str_contains((string) $page->getBody(), $appointment['hash']),
+            'Customer management page did not open from the email.');
+        // Multiple public edits coalesce; actual external overlap prevents the confirmation.
         foreach (['11', '12'] as $hour) {
             $appointment['start_datetime'] = $this->day(25, $hour . ':00:00');
             $appointment['end_datetime'] = $this->day(25, $hour . ':30:00');
-            Appointment_notification_outbox::withIntent('save', true, '', fn() => $this->appointments_model->save($appointment));
+            $response = $web->post('booking/register', ['form_params' => ['post_data' => [
+                'appointment' => $appointment, 'customer' => $customer, 'manage_mode' => '1',
+                'appointment_hash' => $appointment['hash'],
+            ]]]);
+            $result = json_decode((string) $response->getBody(), true);
+            $this->verify($response->getStatusCode() === 200 && (int) ($result['appointment_id'] ?? 0) === $id,
+                'Public rescheduling failed: HTTP ' . $response->getStatusCode() . ' ' . substr((string) $response->getBody(), 0, 1000));
+            $this->verify($this->appointments_model->find($id)['start_datetime'] === $appointment['start_datetime'],
+                'Public rescheduling did not update the appointment.');
         }
+        $this->passed('Customer can open the emailed link and reschedule twice via the public HTTP endpoint');
         $this->sync();
         $this->put('notification-conflict.ics', $this->calendar('notification-conflict-ci',
             $this->day(25, '12:00:00'), $this->day(25, '13:00:00')));
@@ -503,10 +527,15 @@ class Baikal_acceptance extends EA_Controller
 
         $appointment = $this->appointments_model->find($id);
         $uid = $appointment['id_caldav_calendar'];
-        Appointment_notification_outbox::withIntent('delete', true, 'CI cancellation', fn() => $this->appointments_model->delete($id));
-        Appointment_notification_outbox::process($t + 120);
+        $refused = $web->get('booking_cancellation/of/' . $appointment['hash']);
+        $this->verify($refused->getStatusCode() === 403 && $this->appointments_model->find($id),
+            'Cancellation was allowed through an unsafe GET.');
+        $cancelled = $web->post('booking_cancellation/of/' . $appointment['hash'],
+            ['form_params' => ['cancellation_reason' => 'CI cancellation']]);
+        $this->verify($cancelled->getStatusCode() === 200 && !$this->appointments_model->get(['id' => $id]),
+            'Public cancellation failed: HTTP ' . $cancelled->getStatusCode());
         $this->verify($job($id)['state'] === 'waiting' && count($messages()) === $second,
-            'Cancellation email preceded remote deletion.');
+            'Public cancellation sent email immediately rather than queuing it.');
         $this->sync();
         $this->verify($this->caldav_sync->get_event_revision($this->provider, $uid) === null,
             'Cancellation did not remove the owned mirror.');
@@ -514,7 +543,7 @@ class Baikal_acceptance extends EA_Controller
         Appointment_notification_outbox::process($t + 165);
         $this->verify($job($id)['state'] === 'sent' && $job($id)['snapshot'] === null && count($messages()) > $second,
             'Verified cancellation email not sent or retained sensitive snapshot.');
-        $this->passed('Cancellation email follows verified remote deletion; snapshot is removed after delivery');
+        $this->passed('Customer cancels via POST from the emailed link; verified DAV deletion precedes SMTP delivery');
     }
 
     private function recoverySetup(): void

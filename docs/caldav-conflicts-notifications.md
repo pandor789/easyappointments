@@ -49,4 +49,4 @@ Inspect before activation: `php index.php console appointment_notification_statu
 
 ## Validation
 
-GitHub Actions uses real Baikal + MySQL and an isolated Mailpit SMTP receiver, with disposable customer data. The worker delay is tested with a deterministic clock; actual SMTP submission and customer management link are checked in Mailpit. The live YunoHost configuration, SMTP relay and browser-based customer flow are separate staging acceptance gates.
+GitHub Actions uses real Baikal + MySQL and an isolated Mailpit SMTP receiver, with disposable customer data. The worker delay is tested with a deterministic clock; actual SMTP submission and customer management link are checked in Mailpit. The public management link, public rescheduling and POST cancellation are tested over actual HTTP in CI. The live YunoHost configuration, real SMTP relay and visual browser interaction are separate staging acceptance gates.

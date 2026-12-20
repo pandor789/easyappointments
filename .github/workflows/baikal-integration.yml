@@ -65,6 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           cp config-sample.php config.php
+          sed -i "s|BASE_URL = 'http://localhost'|BASE_URL = 'http://127.0.0.1:8082'|" config.php
           sed -i "s/DB_HOST = 'mysql'/DB_HOST = '127.0.0.1'/; s/DB_NAME = 'easyappointments'/DB_NAME = 'ea_baikal_test'/; s/DB_USERNAME = 'user'/DB_USERNAME = 'ea_ci'/; s/DB_PASSWORD = 'password'/DB_PASSWORD = 'disposable-ea-password'/" config.php
           mkdir -p storage/{cache,logs,sessions,uploads,backups}
           php index.php console install
@@ -87,6 +88,13 @@ jobs:
         run: |
           set -euo pipefail
           cp tests/Integration/Baikal/Baikal_acceptance.php application/controllers/Baikal_acceptance.php
+          php -S 127.0.0.1:8082 -t . > /tmp/ea-http.log 2>&1 &
+          http_pid=$!
+          trap 'kill "$http_pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do
+            if curl -sS -o /dev/null http://127.0.0.1:8082/index.php; then break; fi
+            sleep 1
+          done
           php index.php baikal_acceptance run 2>&1 | tee /tmp/ea-baikal-results.txt
           grep -Fx 'BAIKAL ACCEPTANCE PASSED' /tmp/ea-baikal-results.txt
 
@@ -113,6 +121,7 @@ jobs:
         if: failure()
         run: |
           docker logs ea-ci-baikal 2>&1 | tail -100 || true
+          tail -100 /tmp/ea-http.log 2>/dev/null || true
           find storage/logs -type f -name 'log-*.php' -exec tail -100 {} \; || true
 
       - name: Remove disposable Baikal container and anonymous volumes
