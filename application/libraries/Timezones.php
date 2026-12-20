@@ -103,13 +103,18 @@ class Timezones
      * @param string $identifier Timezone identifier (e.g. "Europe/Berlin").
      * @param DateTimeInterface $moment Calculate the offset that is in effect at this moment.
      *
+     * @param string|null $offset_identifier Canonical timezone to use for legacy identifiers unavailable in the runtime.
      * @return string
      */
-    protected function generate_timezone_label(string $identifier, DateTimeInterface $moment): string
+    protected function generate_timezone_label(
+        string $identifier,
+        DateTimeInterface $moment,
+        ?string $offset_identifier = null,
+    ): string
     {
         $location = str_contains($identifier, '/') ? explode('/', $identifier, 2)[1] : $identifier;
 
-        $offset = (new DateTimeZone($identifier))->getOffset($moment);
+        $offset = (new DateTimeZone($offset_identifier ?? $identifier))->getOffset($moment);
 
         return sprintf(
             '%s (%s%02d:%02d)',
@@ -199,6 +204,10 @@ class Timezones
                     // The list also contains entries that are no timezones at all (e.g. "leapseconds").
                 }
             }
+
+            // Some runtime timezone databases omit this historical identifier. Keep existing records readable,
+            // deriving the offset from its canonical IANA replacement without exposing the alias for selection.
+            $flat_timezones['Asia/Calcutta'] ??= $this->generate_timezone_label('Asia/Calcutta', $now, 'Asia/Kolkata');
 
             $this->flat_timezones = $flat_timezones;
         }
