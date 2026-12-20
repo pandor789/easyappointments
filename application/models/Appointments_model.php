@@ -361,11 +361,11 @@ class Appointments_model extends EA_Model
         int $provider_id,
     ): void {
         $this->db
-            ->where('start_datetime >=', $start_date_time)
-            ->where('end_datetime <=', $end_date_time)
+            ->where('start_datetime <', $end_date_time)
+            ->where('end_datetime >', $start_date_time)
             ->where('is_unavailability', true)
             ->where('id_users_provider', $provider_id)
-            ->like('id_caldav_calendar', 'RECURRENCE')
+            ->like('id_caldav_calendar', '-RECURRENCE-')
             ->delete('appointments');
     }
 

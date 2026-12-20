@@ -15,6 +15,8 @@ use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 use Jsvrcek\ICS\Exception\CalendarEventException;
 
+require_once APPPATH . 'libraries/Calendar_sync_policy.php';
+
 /**
  * Caldav controller.
  *
@@ -156,6 +158,11 @@ class Caldav extends EA_Controller
                 throw new InvalidArgumentException('No provider ID provided.');
             }
 
+            if (!is_cli() && !can_manage_provider((int) $provider_id)) {
+                json_response(['success' => false, 'message' => 'Forbidden'], 403);
+                return;
+            }
+
             $provider = $CI->providers_model->find($provider_id);
 
             // Check whether the selected provider has the CalDAV Sync enabled.
@@ -170,17 +177,18 @@ class Caldav extends EA_Controller
 
             $sync_future_days = $provider['settings']['sync_future_days'];
 
-            $start_date_time_object = new DateTime('-' . $sync_past_days . ' days');
+            $timezone = new DateTimeZone($provider['timezone']);
+            $start_date_time_object = new DateTime('-' . $sync_past_days . ' days', $timezone);
             $start_date_time_object->setTime(0, 0);
             $start_date_time = $start_date_time_object->format('Y-m-d H:i:s');
 
-            $end_date_time_object = new DateTime('+' . $sync_future_days . ' days');
-            $end_date_time_object->setTime(23, 59, 59);
+            $end_date_time_object = new DateTime('+' . $sync_future_days . ' days', $timezone);
+            $end_date_time_object->modify('+1 day')->setTime(0, 0); // Exclusive end.
             $end_date_time = $end_date_time_object->format('Y-m-d H:i:s');
 
             $where = [
-                'start_datetime >=' => $start_date_time,
-                'end_datetime <=' => $end_date_time,
+                'start_datetime <' => $end_date_time,
+                'end_datetime >' => $start_date_time,
                 'id_users_provider' => $provider['id'],
             ];
 
@@ -190,10 +198,17 @@ class Caldav extends EA_Controller
 
             $local_events = [...$appointments, ...$unavailabilities];
 
+            // Validate the entire remote snapshot before modifying either calendar. A missing
+            // collection, malformed resource or failed REPORT must not erase availability data.
+            $caldav_events = $CI->caldav_sync->get_sync_events($provider, $start_date_time, $end_date_time);
+            $review_count = 0;
+            $legacy_recurring_ids = [];
+            $ignore_remote_ids = [];
+
             // Sync each appointment with CalDAV Calendar by following the project's sync protocol (see documentation).
 
             foreach ($local_events as $local_event) {
-                if (str_contains((string) $local_event['id_caldav_calendar'], 'RECURRENCE')) {
+                if (str_contains((string) $local_event['id_caldav_calendar'], '-RECURRENCE-')) {
                     continue;
                 }
 
@@ -228,145 +243,172 @@ class Caldav extends EA_Controller
 
                 // Appointment is synced with CalDAV Calendar.
 
-                try {
-                    $caldav_event = $CI->caldav_sync->get_event($provider, $local_event['id_caldav_calendar']);
+                $caldav_event = $CI->caldav_sync->get_event($provider, $local_event['id_caldav_calendar']);
 
-                    if (!$caldav_event || $caldav_event['status'] === 'CANCELLED') {
-                        throw new Exception('Event is cancelled, remove the record from Easy!Appointments.');
-                    }
+                $action = Calendar_sync_policy::remote_availability_action(
+                    (bool) $local_event['is_unavailability'],
+                    $caldav_event,
+                );
 
-                    // Honour the CalDAV "free" flag (TRANSP:TRANSPARENT). Scoped to unavailabilities on purpose:
-                    // a real appointment must never be deleted because someone flipped it to free in their client.
-                    if (
-                        $local_event['is_unavailability'] &&
-                        strcasecmp($caldav_event['transparency'] ?? 'OPAQUE', 'TRANSPARENT') === 0
-                    ) {
-                        throw new Exception('Event is marked free in the CalDAV Calendar, remove the record.');
-                    }
+                if ($action === Calendar_sync_policy::REVIEW) {
+                    // A client appointment is a business record: do not silently cancel it.
+                    $review_count++;
+                    log_message(
+                        'error',
+                        'CalDAV sync: remote cancellation or removal requires review for appointment ID ' .
+                            $local_event['id'],
+                    );
+                    continue;
+                }
 
-                    // If CalDAV Calendar event is different from Easy!Appointments appointment then update Easy!Appointments record.
-                    $local_event_start = strtotime($local_event['start_datetime']);
-                    $local_event_end = strtotime($local_event['end_datetime']);
-
-                    $caldav_event_start = new DateTime($caldav_event['start_datetime']);
-                    $caldav_event_end = new DateTime($caldav_event['end_datetime']);
-
-                    // The event description is only compared for unavailabilities, as the ICS file of an appointment
-                    // holds the generated provider/customer details block and not the appointment notes. Comparing
-                    // the two would always differ and the notes would be replaced with that block on every sync.
-                    $is_different =
-                        $local_event_start !== $caldav_event_start->getTimestamp() ||
-                        $local_event_end !== $caldav_event_end->getTimestamp() ||
-                        ($local_event['is_unavailability'] && $local_event['notes'] !== $caldav_event['description']);
-
-                    if ($is_different) {
-                        $local_event['start_datetime'] = $caldav_event_start->format('Y-m-d H:i:s');
-                        $local_event['end_datetime'] = $caldav_event_end->format('Y-m-d H:i:s');
-
-                        if ($local_event['is_unavailability']) {
-                            $local_event['notes'] = $caldav_event['description'];
-                        }
-
-                        $events_model->save($local_event);
-                    }
-                } catch (GuzzleException $e) {
-                    // Authentication / connectivity errors must propagate up so the
-                    // user is notified — otherwise we would silently delete local
-                    // events when the remote server is just unreachable or rejecting
-                    // our credentials.
-                    throw $e;
-                } catch (Throwable) {
-                    // Appointment not found on CalDAV Calendar, delete from Easy!Appointments.
+                if ($action === Calendar_sync_policy::REMOVE_BUSY) {
+                    // Only a confirmed cancellation, deletion or free flag may release a blocked period.
                     $events_model->delete($local_event['id']);
+                    $ignore_remote_ids[(string) $local_event['id_caldav_calendar']] = true;
+                    continue;
+                }
 
-                    $local_event['id_caldav_calendar'] = null;
+                if (str_contains($caldav_event['id'], '-RECURRENCE-')) {
+                    // Older versions could import the first occurrence with its bare UID.
+                    // Replace that projection only inside the successful snapshot transaction.
+                    if ($local_event['is_unavailability']) {
+                        $legacy_recurring_ids[] = (int) $local_event['id'];
+                    } else {
+                        $review_count++;
+                        log_message('error', 'CalDAV sync: recurring client appointment requires manual review.');
+                    }
+                    continue;
+                }
+
+                // Both values are already expressed in the provider time zone. Avoid converting
+                // them through the server time zone and losing offsets around daylight saving time.
+                $calendar_notes = $caldav_event['description'];
+                if (!str_starts_with((string) $local_event['id_caldav_calendar'], 'ea-')) {
+                    $calendar_notes = trim($caldav_event['summary'] . ' ' . $calendar_notes);
+                }
+
+                $time_changed =
+                    $local_event['start_datetime'] !== $caldav_event['start_datetime'] ||
+                    $local_event['end_datetime'] !== $caldav_event['end_datetime'];
+
+                if (
+                    $time_changed &&
+                    !$local_event['is_unavailability'] &&
+                    $CI->appointments_model->has_provider_conflict(
+                        (int) $provider['id'],
+                        $caldav_event['start_datetime'],
+                        $caldav_event['end_datetime'],
+                        (int) $local_event['id'],
+                    )
+                ) {
+                    $review_count++;
+                    log_message(
+                        'error',
+                        'CalDAV sync: conflicting remote time change requires review for appointment ID ' .
+                            $local_event['id'],
+                    );
+                    continue;
+                }
+
+                if ($time_changed || ($local_event['is_unavailability'] && $local_event['notes'] !== $calendar_notes)) {
+                    $local_event['start_datetime'] = $caldav_event['start_datetime'];
+                    $local_event['end_datetime'] = $caldav_event['end_datetime'];
+
+                    if ($local_event['is_unavailability']) {
+                        $local_event['notes'] = $calendar_notes;
+                        $local_event['location'] = $caldav_event['location'];
+                    }
+
+                    // Validation and database failures now propagate rather than triggering deletion.
+                    $events_model->save($local_event);
                 }
             }
 
-            // Add CalDAV Calendar events that do not exist in Easy!Appointments.
+            // The recurring projection is replaced atomically. If one import fails,
+            // roll back the purge and all imports so that stale availability is retained.
+            if (!$CI->db->trans_begin()) {
+                throw new RuntimeException('Could not start the CalDAV import transaction.');
+            }
 
             try {
-                $caldav_events = $CI->caldav_sync->get_sync_events($provider, $start_date_time, $end_date_time);
-            } catch (Throwable $e) {
-                if ($e->getCode() === 404) {
-                    log_message('error', 'CalDAV - Remote Calendar not found for provider ID: ' . $provider_id);
+                $CI->appointments_model->delete_caldav_recurring_events(
+                    $start_date_time,
+                    $end_date_time,
+                    $provider['id'],
+                );
 
-                    return; // The remote calendar was not found.
-                } else {
-                    throw $e;
+                foreach ($legacy_recurring_ids as $legacy_id) {
+                    $CI->unavailabilities_model->delete($legacy_id);
                 }
-            }
 
-            $CI->appointments_model->delete_caldav_recurring_events($start_date_time, $end_date_time, $provider['id']);
-
-            foreach ($caldav_events as $caldav_event) {
-                try {
-                    if ($caldav_event['status'] === 'CANCELLED') {
+                foreach ($caldav_events as $caldav_event) {
+                    if (
+                        isset($ignore_remote_ids[$caldav_event['id']]) ||
+                        $caldav_event['status'] === 'CANCELLED' ||
+                        strcasecmp($caldav_event['transparency'] ?? 'OPAQUE', 'TRANSPARENT') === 0 ||
+                        $caldav_event['start_datetime'] === $caldav_event['end_datetime']
+                    ) {
                         continue;
                     }
 
-                    // Honour the CalDAV "free" flag (TRANSP:TRANSPARENT), those events must stay bookable.
-                    if (strcasecmp($caldav_event['transparency'] ?? 'OPAQUE', 'TRANSPARENT') === 0) {
-                        continue;
-                    }
-
-                    if ($caldav_event['start_datetime'] === $caldav_event['end_datetime']) {
-                        continue; // Cannot sync events with the same start and end date time value
-                    }
-
-                    $appointment_results = $CI->appointments_model->get(['id_caldav_calendar' => $caldav_event['id']]);
-
-                    if (!empty($appointment_results)) {
-                        continue;
-                    }
-
-                    $unavailability_results = $CI->unavailabilities_model->get([
+                    $identity = [
                         'id_caldav_calendar' => $caldav_event['id'],
-                    ]);
+                        'id_users_provider' => $provider['id'],
+                    ];
 
-                    if (!empty($unavailability_results)) {
+                    if (
+                        $CI->appointments_model->get($identity) ||
+                        $CI->unavailabilities_model->get($identity)
+                    ) {
                         continue;
                     }
+
+                    $notes = trim($caldav_event['summary'] . ' ' . $caldav_event['description']);
 
                     $matching_unavailability = $CI->unavailabilities_model
                         ->query()
                         ->where([
                             'start_datetime' => $caldav_event['start_datetime'],
                             'end_datetime' => $caldav_event['end_datetime'],
-                            'notes' => $caldav_event['summary'] . ' ' . $caldav_event['description'],
+                            'notes' => $notes,
                             'id_users_provider' => $provider_id,
+                            'is_unavailability' => true,
                         ])
+                        ->where('id_caldav_calendar IS NULL', null, false)
                         ->get()
                         ->row_array();
 
                     if ($matching_unavailability) {
-                        // Update the ID of the matching unavailability record.
                         $matching_unavailability['id_caldav_calendar'] = $caldav_event['id'];
                         $CI->unavailabilities_model->save($matching_unavailability);
                         continue;
                     }
 
-                    // Record doesn't exist in the Easy!Appointments, so add the event now.
-
-                    $local_event = [
+                    $CI->unavailabilities_model->save([
                         'start_datetime' => $caldav_event['start_datetime'],
                         'end_datetime' => $caldav_event['end_datetime'],
                         'location' => $caldav_event['location'],
-                        'notes' => $caldav_event['summary'] . ' ' . $caldav_event['description'],
+                        'notes' => $notes,
                         'id_users_provider' => $provider_id,
                         'id_caldav_calendar' => $caldav_event['id'],
-                    ];
-
-                    $CI->unavailabilities_model->save($local_event);
-                } catch (Throwable $e) {
-                    log_message(
-                        'error',
-                        'CalDAV sync: failed to import event ' .
-                            ($caldav_event['id'] ?? 'unknown') .
-                            ': ' .
-                            $e->getMessage(),
-                    );
+                    ]);
                 }
+
+                if (!$CI->db->trans_status() || !$CI->db->trans_commit()) {
+                    throw new RuntimeException('Could not commit the CalDAV import.');
+                }
+            } catch (Throwable $e) {
+                $CI->db->trans_rollback();
+                throw $e;
+            }
+
+            if ($review_count > 0) {
+                json_response([
+                    'success' => false,
+                    'message' => 'CalDAV Sync: ' . $review_count .
+                        ' appointment(s) require manual review; local client appointments were preserved.',
+                ], 409);
+                return;
             }
 
             json_response([
