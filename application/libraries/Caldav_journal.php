@@ -526,9 +526,13 @@ class Caldav_journal
                 $CI->customers_model->find((int) $local['id_users_customer']), $row['remote_etag']);
         }
         $writtenEtag = $CI->caldav_sync->last_write_etag();
+        $desiredProjection = $CI->caldav_sync->last_write_projection();
         $revision = $CI->caldav_sync->get_event_revision($provider, $uid);
-        if (!$revision || !$writtenEtag || $revision['etag'] !== $writtenEtag || $revision['event']['start_datetime'] !== $local['start_datetime'] ||
-            $revision['event']['end_datetime'] !== $local['end_datetime']) {
+        // RFC 4791 permits a server that transformed the representation to omit
+        // the PUT-response ETag. A read-back must still prove the entire synchronized
+        // event projection is identical, and any supplied write ETag must match.
+        if (!$revision || !$desiredProjection || $revision['event'] !== $desiredProjection ||
+            ($writtenEtag !== null && $revision['etag'] !== $writtenEtag)) {
             throw new Caldav_revision_conflict('Remote revision after write does not match local intent.');
         }
 

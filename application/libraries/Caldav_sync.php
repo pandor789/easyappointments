@@ -36,10 +36,16 @@ class Caldav_revision_conflict extends RuntimeException {}
 class Caldav_sync
 {
     private ?string $last_write_etag = null;
+    private ?array $last_write_projection = null;
 
     public function last_write_etag(): ?string
     {
         return $this->last_write_etag;
+    }
+
+    public function last_write_projection(): ?array
+    {
+        return $this->last_write_projection;
     }
 
     /**
@@ -855,6 +861,8 @@ class Caldav_sync
         ?string $expected_etag = null,
     ): void {
         $this->last_write_etag = null;
+        $desired_calendar = Reader::read($ics_contents);
+        $this->last_write_projection = $this->convert_caldav_event_to_array_event($desired_calendar->VEVENT, $timezone);
         $headers = ['Content-Type' => 'text/calendar'];
 
         if ($already_synced) {

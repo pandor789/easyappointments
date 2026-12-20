@@ -65,7 +65,9 @@ class Baikal_acceptance extends EA_Controller
         Caldav::sync((string) $this->provider['id']);
         $result = json_decode($this->output->get_output(), true, 512, JSON_THROW_ON_ERROR);
         $this->verify(is_array($result) && ($result['success'] ?? null) === $success,
-            'Unexpected controller response: ' . json_encode($result));
+            'Unexpected controller response: ' . json_encode($result) . ' Journal: ' .
+            json_encode(array_map(fn($r) => array_intersect_key($r, array_flip(['appointment_id','state','action','reason','attempts'])),
+                Caldav_journal::entries($this->provider))));
         if ($expectedMessage !== null) {
             $this->verify(str_contains($result['message'] ?? '', $expectedMessage), 'Missing review message.');
         }
