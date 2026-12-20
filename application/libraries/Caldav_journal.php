@@ -637,9 +637,13 @@ class Caldav_journal
             return;
         }
         $mapped = $local['id_caldav_calendar'];
-        if ($row['action'] === 'replan' && $row['remote_etag'] && $remote) {
-            // Explicit reschedule after an administrative conflict; use the current verified revision.
-            $row['remote_etag'] = $remote['etag'];
+        if ($row['action'] === 'replan' && $row['remote_etag']) {
+            // Explicit reschedule after an administrative conflict. Recreate an
+            // absent owned mirror conditionally, or use its current verified ETag.
+            $row['remote_etag'] = $remote['etag'] ?? null;
+            if (!$remote) {
+                $mapped = null;
+            }
         }
         if ($row['remote_etag'] !== null) {
             if (!$remote || $remote['etag'] !== $row['remote_etag']) {

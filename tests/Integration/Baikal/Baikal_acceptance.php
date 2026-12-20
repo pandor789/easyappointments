@@ -415,12 +415,16 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($this->appointments_model->find($id)['id_caldav_calendar'] === $uid, 'Remote removal lost appointment.');
         $this->passed('Remote cancellation and deletion preserve customer appointment for manual review');
 
-        // Restore the remote event with the same UID and exercise the real EA deletion hook.
+        // An explicit choice of a new slot can recover a missing owned mirror,
+        // without ever modifying a foreign resource.
         $restored = $this->appointments_model->find($id);
-        $restored['id_caldav_calendar'] = null;
-        $this->verify($this->caldav_sync->save_appointment($restored, $service, $this->provider, $customer) === $uid,
-            'Could not restore isolated event.');
+        $restored['start_datetime'] = $this->day(5, '17:00:00');
+        $restored['end_datetime'] = $this->day(5, '17:30:00');
+        $this->appointments_model->save($restored);
         $this->sync();
+        $this->verify($this->caldav_sync->get_event($this->provider, $uid)['start_datetime'] === $restored['start_datetime'] &&
+            Caldav_journal::row($this->provider, $id)['state'] === 'clean', 'Explicit replan did not restore the owned mirror.');
+        $this->passed('Explicit new slot safely recreates a missing owned mirror');
         $appointment = $this->appointments_model->find($id);
         $this->appointments_model->delete($id);
         $this->synchronization->sync_appointment_deleted($appointment, $this->provider);
