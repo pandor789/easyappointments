@@ -1,0 +1,15 @@
+[Unit]
+Description=EasyAppointments LAB CalDAV inbound sync
+After=network-online.target mariadb.service
+ConditionPathExists=/etc/yunohost/apps/__APP__/workers-approved
+
+[Service]
+Type=oneshot
+User=__APP__
+Group=__APP__
+WorkingDirectory=__INSTALL_DIR__
+ExecStart=/usr/bin/php__PHP_VERSION__ __INSTALL_DIR__/index.php console sync
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+TimeoutStartSec=120s

@@ -1,0 +1,58 @@
+packaging_format = 2
+id = "easyappointments-lab"
+name = "Easy!Appointments LAB"
+description.en = "Isolated OWAVI staging instance for CalDAV synchronization"
+description.fr = "Instance de préproduction OWAVI isolée pour la synchronisation CalDAV"
+version = "1.6.1~ynh1"
+maintainers = ["pandor789"]
+
+[upstream]
+license = "GPL-3.0-only"
+website = "https://easyappointments.org/"
+code = "https://github.com/pandor789/easyappointments"
+
+[integration]
+yunohost = ">= 12.1.39"
+helpers_version = "2.1"
+architectures = "all"
+multi_instance = false
+ldap = false
+sso = false
+disk = "250M"
+ram.build = "700M"
+ram.runtime = "100M"
+
+[install]
+    [install.domain]
+    type = "domain"
+
+    [install.init_main_permission]
+    type = "group"
+    default = "admins"
+
+    [install.language]
+    ask.en = "Choose the application language"
+    ask.fr = "Choisissez la langue"
+    type = "select"
+    choices = ["french", "english"]
+    default = "french"
+
+[resources]
+    [resources.sources.main]
+    url = "https://github.com/pandor789/easyappointments/releases/download/ynh-lab-1.6.1-caldav.1-6f85f2b/ea-lab-6f85f2b.zip"
+    sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+    in_subdir = false
+
+    [resources.system_user]
+
+    [resources.install_dir]
+    group = "www-data:r-x"
+
+    [resources.permissions]
+    main.url = "/"
+
+    [resources.apt]
+    packages = "mariadb-server, php8.5-mbstring, php8.5-gd, php8.5-curl, php8.5-mysql, php8.5-xml"
+
+    [resources.database]
+    type = "mysql"

@@ -1,0 +1,11 @@
+[Unit]
+Description=EasyAppointments LAB sync each minute
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+Unit=__APP__-sync.service
+
+[Install]
+WantedBy=timers.target

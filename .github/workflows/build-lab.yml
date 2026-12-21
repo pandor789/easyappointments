@@ -1,0 +1,144 @@
+name: Build and verify YunoHost LAB release
+on:
+  push:
+    branches: [yunohost-lab]
+    paths:
+      - '.github/workflows/build-lab.yml'
+      - 'tests/check_package.py'
+      - 'scripts/**'
+      - 'conf/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+concurrency:
+  group: ea-yunohost-lab-release
+  cancel-in-progress: false
+
+env:
+  SOURCE_SHA: 6f85f2b13d00e1091eb1f4537b18b75f75c6c743
+  TAG: ynh-lab-1.6.1-caldav.1-6f85f2b
+  ARCHIVE: ea-lab-6f85f2b.zip
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-root-password
+          MARIADB_DATABASE: ea_lab_ci
+          MARIADB_USER: ea_lab_ci
+          MARIADB_PASSWORD: disposable-lab-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Static manifest, production guards, scheduler and shell syntax
+        run: python3 tests/check_package.py
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: ea
+          persist-credentials: false
+      - name: Verify pinned source
+        run: test "$(git -C ea rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: gd, mysqli, curl, mbstring, simplexml, fileinfo
+          tools: composer:v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+      - name: PHP 8.5 unit tests on pinned commit
+        working-directory: ea
+        run: |
+          set -euo pipefail
+          composer update --prefer-dist --no-interaction --no-progress
+          cp config-sample.php config.php
+          composer dump-autoload --no-interaction
+          vendor/bin/phpunit --configuration phpunit.xml
+          rm config.php
+      - name: Assemble complete release zip with frontend and production dependencies
+        working-directory: ea
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          test -f easyappointments-1.6.1.zip
+          cp easyappointments-1.6.1.zip "../$ARCHIVE"
+          cp composer.lock ../resolved-composer.lock
+      - name: Verify the actual extracted archive, fresh MariaDB and workers
+        run: |
+          set -euo pipefail
+          mkdir final
+          unzip -q "$ARCHIVE" -d final
+          test -f final/index.php
+          test -f final/vendor/autoload.php
+          test -f final/assets/js/pages/calendar.min.js
+          test -f final/application/libraries/Appointment_notification_outbox.php
+          test -n "$(find final/application/migrations -name '071_*' -print)"
+          test -n "$(find final/application/migrations -name '072_*' -print)"
+          cp conf/email.php final/application/config/email.php
+          cp final/config-sample.php final/config.php
+          sed -i "s/DB_HOST = 'mysql'/DB_HOST = '127.0.0.1'/; s/DB_NAME = 'easyappointments'/DB_NAME = 'ea_lab_ci'/; s/DB_USERNAME = 'user'/DB_USERNAME = 'ea_lab_ci'/; s/DB_PASSWORD = 'password'/DB_PASSWORD = 'disposable-lab-password'/" final/config.php
+          (
+            cd final
+            composer check-platform-reqs --no-dev
+            APP_ENV=testing php index.php console install
+            APP_ENV=testing php index.php console sync
+            APP_ENV=testing php index.php console appointment_notifications
+          )
+          php -r '
+            $db = new mysqli("127.0.0.1", "ea_lab_ci", "disposable-lab-password", "ea_lab_ci", 3306);
+            $result=$db->query("SHOW TABLES");
+            $tables=[]; while($row=$result->fetch_row()) $tables[]=$row[0];
+            foreach(["ea_caldav_journal","ea_appointment_notification_outbox"] as $table) {
+              if(!in_array($table,$tables,true)) { fwrite(STDERR,"Missing migration table: ".$table.PHP_EOL); exit(1); }
+            }
+            echo "LAB_MARIADB_MIGRATIONS_OK".PHP_EOL;
+          '
+          sha256sum "$ARCHIVE" | tee "$ARCHIVE.sha256"
+          echo "LAB_ARCHIVE_SHA256=$(cut -d' ' -f1 "$ARCHIVE.sha256")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ea-lab-release
+          path: |
+            ea-lab-6f85f2b.zip
+            ea-lab-6f85f2b.zip.sha256
+            resolved-composer.lock
+          if-no-files-found: error
+          retention-days: 30
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ea-lab-release
+      - name: Publish new immutable LAB prerelease assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256sum -c "$ARCHIVE.sha256"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite the pinned asset."
+            exit 1
+          fi
+          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" resolved-composer.lock \
+            --target "$SOURCE_SHA" --prerelease --latest=false \
+            --title "OWAVI Easy!Appointments LAB 1.6.1 / CalDAV 1C" \
+            --notes "Isolated staging package asset, pinned application commit $SOURCE_SHA; PHP 8.5 and disposable MariaDB checks. Not a production release."
+          gh release view "$TAG" --json url,assets,isPrerelease

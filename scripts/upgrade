@@ -1,0 +1,39 @@
+#!/bin/bash
+
+source /usr/share/yunohost/helpers
+source ./_common.sh
+
+lab_guard
+lab_database_guard
+lab_stop_workers
+
+#=================================================
+# DOWNLOAD, CHECK AND UNPACK SOURCE
+#=================================================
+ynh_script_progression "Upgrading source files..."
+ 
+ynh_setup_source --dest_dir="$install_dir" --full_replace=1 --keep="config.php storage/ application/config/email.php"
+
+chmod -R 770 "$install_dir/storage"
+
+pushd "$install_dir"
+	# Never run migrations as root, or against the production credentials.
+    ynh_exec_as "$app" php"$php_version" "$install_dir/index.php" console migrate
+popd
+
+#=================================================
+# REAPPLY SYSTEM CONFIGURATIONS
+#=================================================
+ynh_script_progression "Upgrading system configurations related to $app..."
+
+ynh_config_add_nginx
+
+ynh_config_add_phpfpm
+
+lab_install_workers
+
+#=================================================
+# END OF SCRIPT
+#=================================================
+
+ynh_script_progression "Upgrade of $app completed"

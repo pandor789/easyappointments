@@ -1,0 +1,11 @@
+[Unit]
+Description=EasyAppointments LAB notification check every 15 seconds
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=__APP__-notifications.service
+
+[Install]
+WantedBy=timers.target

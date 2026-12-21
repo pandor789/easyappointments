@@ -1,0 +1,31 @@
+#!/bin/bash
+
+source /usr/share/yunohost/helpers
+source ./_common.sh
+
+lab_guard
+lab_database_guard
+lab_stop_workers
+
+#=================================================
+# MODIFY URL IN NGINX CONF
+#=================================================
+ynh_script_progression "Updating NGINX web server configuration..."
+
+[[ "${new_domain:-$domain}" != "rdv.owavi.com" ]] || ynh_die "Production domain reserved."
+ynh_config_change_url_nginx
+
+#=================================================
+# UPDATE A CONFIG FILE
+#=================================================
+ynh_script_progression "Updating configuration..."
+
+ynh_config_add --template="config.php" --destination="$install_dir/config.php"
+chown "$app:$app" "$install_dir/config.php"
+chmod 600 "$install_dir/config.php"
+
+#=================================================
+# END OF SCRIPT
+#=================================================
+
+ynh_script_progression "Change of URL completed for $app"
