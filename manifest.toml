@@ -40,7 +40,7 @@ ram.runtime = "100M"
 [resources]
     [resources.sources.main]
     url = "https://github.com/pandor789/easyappointments/releases/download/ynh-lab-1.6.1-caldav.1-6f85f2b/ea-lab-6f85f2b.zip"
-    sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+    sha256 = "abe9076a6cc66d0e2bf9dc4a5d53dcb5cc3b2c9403c25dbf84055bc18106ccc1"
     in_subdir = false
 
     [resources.system_user]

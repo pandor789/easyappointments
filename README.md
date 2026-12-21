@@ -93,3 +93,13 @@ jetable. Ce n'est pas un test de déploiement YunoHost complet. Sur le serveur r
 vérifier le DNS, le certificat, les permissions, le parcours navigateur, le SMTP et
 Baïkal. Ne pas ouvrir le LAB aux visiteurs tant que les tests internes ne sont pas
 terminés. Aucune migration de données réelles n'est prévue.
+
+### Validation du ZIP publié
+
+[Exécution GitHub Actions 50699430652](https://github.com/pandor789/easyappointments/actions/runs/50699430652) :
+contrôles d'isolation réussis ; PHP 8.5.14, 130 tests / 191 assertions sans échec,
+avec 7 dépréciations signalées ; frontend compilé ; installation applicative
+neuve et tables de migration vérifiées sur MariaDB 10.11 ; commandes des deux
+workers exécutées sur la base de test. Publication réussie.
+Le checksum du manifeste correspond au SHA-256 calculé en CI et au digest
+de l'asset publié sur GitHub. Les 7 dépréciations PHP 8.5 restent à analyser.
