@@ -16,6 +16,7 @@ class Baikal_acceptance extends EA_Controller
     private const PASSWORD = 'ea-ci-disposable-password';
 
     private Client $remote;
+    private ?Closure $webPost = null;
     private DateTimeImmutable $today;
     private array $provider;
 
@@ -182,6 +183,7 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($anonymous->getStatusCode() === 403, 'Anonymous administrator settings access was allowed.');
         $web->get('login');
         $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
+        $this->webPost = $request;
 
         $response = $web->get('integrations');
         $html = (string) $response->getBody();
@@ -219,6 +221,96 @@ class Baikal_acceptance extends EA_Controller
         $this->passed('Administrative integration page, discovery, connect, test, manual sync, status and disconnect via HTTP');
     }
 
+    /** Verify content-based cache invalidation for the actual production asset variant. */
+    private function check_asset_cache(): void
+    {
+        $base = 'assets/js/http/ci-caldav-cache-' . bin2hex(random_bytes(6));
+        $file = FCPATH . $base . '.min.js';
+        $debug = config('debug');
+        try {
+            config(['debug' => false]);
+            file_put_contents($file, '/* fixture old */');
+            clearstatcache(true, $file);
+            $old = asset_url($base . '.js');
+            $oldDigest = substr(hash_file('sha256', $file), 0, 20);
+            $this->verify(str_contains($old, '.min.js?') && str_ends_with($old, '-' . $oldDigest),
+                'Production minified asset URL does not contain its content fingerprint.');
+            // Same name, same version, same length and timestamps: only bytes differ.
+            $mtime = filemtime($file);
+            file_put_contents($file, '/* fixture new */');
+            touch($file, $mtime);
+            clearstatcache(true, $file);
+            $new = asset_url($base . '.js');
+            $newDigest = substr(hash_file('sha256', $file), 0, 20);
+            $this->verify($new !== $old && str_ends_with($new, '-' . $newDigest),
+                'Changed JavaScript still uses its previous cached URL.');
+            $this->passed('Content fingerprint invalidates changed minified assets even with the same version and timestamp');
+        } finally {
+            config(['debug' => $debug]);
+            if (is_file($file)) unlink($file);
+        }
+    }
+
+    /** Exercise populated disconnect/reconnect and the exact older orphaned-link regression. */
+    private function reconnect_populated(int $appointmentId, string $appointmentHref, string $appointmentUid,
+                                         array $busy, string $busyHref, string $busyUid): void
+    {
+        $post = $this->webPost;
+        $this->verify($post !== null, 'Missing authenticated HTTP fixture.');
+        $providerId = (int) $this->provider['id'];
+        $appointmentTag = $this->remote->get($appointmentHref)->getHeaderLine('ETag');
+        $busyTag = $this->remote->get($busyHref)->getHeaderLine('ETag');
+        // Simulate the old blanket clear on disconnect, including a projected
+        // unavailability and an owned appointment. Journal ownership stays intact.
+        $this->verify($this->db->where_in('id', [$appointmentId, $busy['id']])
+            ->where('id_users_provider', $providerId)
+            ->update('appointments', ['id_caldav_calendar' => null]), 'Could not emulate old disconnect.');
+        $local = $this->unavailabilities_model->find($busy['id']);
+        $rejected = false;
+        try {
+            $local['notes'] = 'attempted detached projection edit';
+            $this->unavailabilities_model->save($local);
+        } catch (RuntimeException $e) {
+            $rejected = str_contains($e->getMessage(), 'read-only');
+        }
+        $this->verify($rejected, 'An orphaned imported event lost its read-only protection.');
+        // Run the same manual POST as the actual frontend, while data exists.
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-sync.cjs'), $exit);
+            $this->verify($exit === 0, 'Real browser manual sync failed.');
+        }
+        $post('caldav/sync/' . $providerId);
+        $recovered = $this->checkBusy($busyUid, $busy['start_datetime'], $busy['end_datetime']);
+        $this->verify((int) $recovered['id'] === (int) $busy['id'] &&
+            $this->appointments_model->find($appointmentId)['id_caldav_calendar'] === $appointmentUid,
+            'Old disconnect did not recover the original local links.');
+        $this->verify($this->remote->get($busyHref)->getHeaderLine('ETag') === $busyTag &&
+            $this->remote->get($appointmentHref)->getHeaderLine('ETag') === $appointmentTag &&
+            count($this->events()) === 2, 'Recovering a link modified or duplicated a DAV resource.');
+        $this->passed('Old disconnected mappings repaired via authenticated manual sync with remote data unchanged');
+
+        $post('caldav/disable_provider_sync', ['provider_id' => $providerId]);
+        $this->verify($this->busy($busyUid) === [] &&
+            $this->appointments_model->find($appointmentId)['id_caldav_calendar'] === $appointmentUid,
+            'Disconnect did not remove only the imported projection and preserve the appointment link.');
+        $this->verify($this->remote->get($busyHref)->getHeaderLine('ETag') === $busyTag &&
+            $this->remote->get($appointmentHref)->getHeaderLine('ETag') === $appointmentTag,
+            'Disconnect modified events on Baikal.');
+        $post('caldav/connect_to_server', [
+            'provider_id' => $providerId, 'caldav_url' => self::URL,
+            'caldav_username' => self::USER, 'caldav_password' => self::PASSWORD,
+        ]);
+        $post('caldav/sync/' . $providerId);
+        $post('caldav/sync/' . $providerId);
+        $this->checkBusy($busyUid, $busy['start_datetime'], $busy['end_datetime']);
+        $this->verify(count($this->events()) === 2 && count($this->appointments_model->get()) === 1 &&
+            $this->remote->get($busyHref)->getHeaderLine('ETag') === $busyTag &&
+            $this->remote->get($appointmentHref)->getHeaderLine('ETag') === $appointmentTag,
+            'Populated reconnect changed or duplicated existing events.');
+        $this->provider = $this->providers_model->find($providerId);
+        $this->passed('Populated disconnect and same-calendar reconnect via HTTP preserve owned appointments and remote revisions');
+    }
+
     private function exercise(): void
     {
         $this->today = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
@@ -240,6 +332,7 @@ class Baikal_acceptance extends EA_Controller
         $this->caldav_sync->test_connection(self::URL, self::USER, self::PASSWORD);
         $this->verify($this->events() === [], 'Fixture calendar is not empty.');
         $this->passed('Authenticated PROPFIND and REPORT on real Baikal');
+        $this->check_asset_cache();
         $this->settings_flow();
         // Refresh the provider in the CLI acceptance process after HTTP disconnect/reconnect.
         $this->provider = $this->providers_model->find($this->provider['id']);
@@ -303,6 +396,7 @@ class Baikal_acceptance extends EA_Controller
         $moved = $this->checkBusy($busyUid, $this->day(4, '14:00:00'), $this->day(4, '15:00:00'));
         $this->verify($busy['id'] === $moved['id'], 'Remote move replaced rather than updated the busy record.');
         $this->passed('External busy event created and moved in EA by UID despite different href');
+        $this->reconnect_populated($id, $href, $uid, $moved, $busyHref, $busyUid);
 
         // A remote move that would overlap a known busy interval must not overwrite the appointment.
         $this->move($href, $this->day(4, '14:00:00'), $this->day(4, '14:30:00'));

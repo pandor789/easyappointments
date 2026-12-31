@@ -276,6 +276,22 @@ class Caldav extends EA_Controller
                 if ($journal && $journal['state'] === 'pending') {
                     continue; // Outbox owns this record until the retry succeeds.
                 }
+                if ($journal && $journal['state'] === 'conflict' &&
+                    in_array($journal['reason'], ['calendar_source_changed', 'detached_mapping_unverified'], true)) {
+                    continue; // Never adopt a different source or guess a lost mapping.
+                }
+                if (!$local_event['id_caldav_calendar'] && $journal) {
+                    $recovered = Caldav_journal::restoreDetachedMapping($provider, $local_event, $journal);
+                    if ($recovered === null) {
+                        Caldav_journal::review($provider, $local_event, 'detached_mapping_unverified');
+                        continue;
+                    }
+                    $local_event = $recovered;
+                } elseif (!$local_event['id_caldav_calendar'] && !$journal &&
+                    Caldav_journal::hasForeignHistory($provider, $local_event)) {
+                    Caldav_journal::review($provider, $local_event, 'calendar_source_changed');
+                    continue;
+                }
                 if ($journal && $journal['state'] === 'conflict' && $journal['action'] !== 'review') {
                     Caldav_journal::reconcileConflict($provider, $local_event, $journal);
                     continue;
@@ -440,26 +456,8 @@ class Caldav extends EA_Controller
 
                     $notes = trim($caldav_event['summary'] . ' ' . $caldav_event['description']);
 
-                    $matching_unavailability = $CI->unavailabilities_model
-                        ->query()
-                        ->where([
-                            'start_datetime' => $caldav_event['start_datetime'],
-                            'end_datetime' => $caldav_event['end_datetime'],
-                            'notes' => $notes,
-                            'id_users_provider' => $provider_id,
-                            'is_unavailability' => true,
-                        ])
-                        ->where('id_caldav_calendar IS NULL', null, false)
-                        ->get()
-                        ->row_array();
-
-                    if ($matching_unavailability) {
-                        $matching_unavailability['id_caldav_calendar'] = $caldav_event['id'];
-                        Caldav_journal::withoutCapture(fn() => $CI->unavailabilities_model->save($matching_unavailability));
-                        Caldav_journal::ackImport($provider, $matching_unavailability, $caldav_event);
-                        continue;
-                    }
-
+                    // Only an established UID identifies a remote projection. Equal
+                    // text and timestamps are not proof that a local block is the same event.
                     $imported_id = Caldav_journal::withoutCapture(fn() => $CI->unavailabilities_model->save([
                         'start_datetime' => $caldav_event['start_datetime'],
                         'end_datetime' => $caldav_event['end_datetime'],
@@ -635,14 +633,16 @@ class Caldav extends EA_Controller
             }
 
             Caldav_journal::assertNoUnsettled($provider);
-            $provider['settings']['caldav_sync'] = false;
-            $provider['settings']['caldav_url'] = null;
-            $provider['settings']['caldav_username'] = null;
-            $provider['settings']['caldav_password'] = null;
-
-            $this->providers_model->save($provider);
-
-            $this->appointments_model->clear_caldav_sync_ids($provider_id);
+            Caldav_journal::atomicRemote(function () use ($provider) {
+                if (filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                    Caldav_journal::detachProjections($provider);
+                }
+                $provider['settings']['caldav_sync'] = false;
+                $provider['settings']['caldav_url'] = null;
+                $provider['settings']['caldav_username'] = null;
+                $provider['settings']['caldav_password'] = null;
+                $this->providers_model->save($provider);
+            });
 
             json_response([
                 'success' => true,

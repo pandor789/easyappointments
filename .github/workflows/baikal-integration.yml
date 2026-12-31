@@ -119,6 +119,23 @@ jobs:
             sleep 1
           done
 
+      - uses: actions/setup-node@v6
+        if: matrix.baikal == '0.13.1' && matrix.auth == 'Basic'
+        with:
+          node-version: '22.x'
+
+      - name: Compile real browser assets and prepare Chromium acceptance
+        if: matrix.baikal == '0.13.1' && matrix.auth == 'Basic'
+        run: |
+          set -euo pipefail
+          npm ci
+          npx gulp compile
+          npm install --no-save --ignore-scripts playwright-core@1.58.2
+          chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+          test -x "$chrome"
+          echo "EA_TEST_CHROME=$chrome" >> "$GITHUB_ENV"
+          echo "EA_BROWSER_TEST=1" >> "$GITHUB_ENV"
+
       - name: Run real Baikal bidirectional acceptance scenarios
         run: |
           set -euo pipefail

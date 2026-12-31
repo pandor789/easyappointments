@@ -160,11 +160,11 @@ class Caldav_journal
             }
             $began = true;
             $before = $id ? self::local($id) : null;
-            if ($before && $before['id_caldav_calendar']) {
+            if ($before) {
                 $oldSettings = self::settings((int) $before['id_users_provider']);
                 if ($oldSettings) {
                     $old = self::row(['id' => $before['id_users_provider'], 'settings' => $oldSettings], (int) $before['id']);
-                    if (($old['ownership'] ?? 'legacy') !== 'owned') {
+                    if (($before['id_caldav_calendar'] || $old) && ($old['ownership'] ?? 'legacy') !== 'owned') {
                         throw new RuntimeException('Imported or unverified calendar events are read-only.');
                     }
                 }
@@ -235,7 +235,7 @@ class Caldav_journal
     {
         $prior = self::row($provider, (int) $local['id']);
         self::write(self::key((int) $provider['id'], self::source($provider['settings']), (int) $local['id']), [
-            'uid' => self::uid($local), 'state' => 'conflict',
+            'uid' => $prior['uid'] ?? self::uid($local), 'state' => 'conflict',
             'remote_start' => $remote['start_datetime'] ?? $local['start_datetime'],
             'remote_end' => $remote['end_datetime'] ?? $local['end_datetime'],
             'action' => $prior['action'] ?? 'review', 'reason' => $reason, 'retry_at' => null,
@@ -253,6 +253,107 @@ class Caldav_journal
     {
         if (!self::db()->delete('caldav_journal', self::key((int) $provider['id'], self::source($provider['settings']), $id))) {
             throw new RuntimeException('Could not remove obsolete calendar projection state.');
+        }
+    }
+
+    /** A past source still owns provenance even when an older disconnect erased the local UID. */
+    public static function hasForeignHistory(array $provider, array $local): bool
+    {
+        return self::db()->where('source_key !=', self::source($provider['settings']))
+            ->where('appointment_id', (int) $local['id'])
+            ->count_all_results('caldav_journal') > 0;
+    }
+
+    /**
+     * Recover a UID cleared by the old disconnect implementation. The journal
+     * is scoped to the current provider and authenticated calendar source;
+     * this updates only the local link and never performs a DAV write.
+     */
+    public static function restoreDetachedMapping(array $provider, array $local, array $state): ?array
+    {
+        if (!empty($local['id_caldav_calendar']) ||
+            (int) $local['id_users_provider'] !== (int) $provider['id'] ||
+            (int) $state['provider_id'] !== (int) $provider['id'] ||
+            (int) $state['appointment_id'] !== (int) $local['id'] ||
+            $state['source_key'] !== self::source($provider['settings']) ||
+            $state['state'] === 'deleted' || empty($state['uid']) || empty($state['remote_etag']) ||
+            in_array($state['reason'] ?? '', ['calendar_source_changed', 'detached_mapping_unverified'], true) ||
+            !in_array($state['ownership'], ['owned', 'legacy', 'projection'], true) ||
+            ($state['ownership'] === 'projection' && (!$local['is_unavailability'] ||
+                empty($state['local_hash']) || !hash_equals($state['local_hash'], self::localHash($local))))) {
+            return null;
+        }
+
+        // Two local records must not claim the same remote resource.
+        $db = self::db();
+        if ($db->where('id_users_provider', (int) $provider['id'])
+            ->where('id_caldav_calendar', $state['uid'])->where('id !=', (int) $local['id'])
+            ->count_all_results('appointments')) {
+            return null;
+        }
+
+        self::atomicRemote(function () use ($db, $provider, $local, $state) {
+            $ok = $db->where('id', (int) $local['id'])
+                ->where('id_users_provider', (int) $provider['id'])
+                ->where("(id_caldav_calendar IS NULL OR id_caldav_calendar = '')", null, false)
+                ->update('appointments', ['id_caldav_calendar' => $state['uid']]);
+            if (!$ok || $db->affected_rows() !== 1) {
+                throw new RuntimeException('Calendar mapping changed; retry synchronization.');
+            }
+        });
+        $local['id_caldav_calendar'] = $state['uid'];
+        return $local;
+    }
+
+    /**
+     * Disconnect without publishing anything remotely. Remove only verified,
+     * unchanged imported busy projections (and generated recurrence projections)
+     * from this provider. Preserve business records, local blocks and source
+     * provenance; never clear every UID as the old implementation did.
+     * Caller holds the lock and wraps the operation and settings in a transaction.
+     */
+    public static function detachProjections(array $provider): void
+    {
+        $db = self::db();
+        $providerId = (int) $provider['id'];
+        foreach (self::entries($provider) as $state) {
+            if ($state['ownership'] !== 'projection' || $state['state'] !== 'clean') {
+                continue;
+            }
+            $id = (int) $state['appointment_id'];
+            $local = self::local($id);
+            if (!$local) {
+                self::forget($provider, $id);
+                continue;
+            }
+            if ((int) $local['id_users_provider'] !== $providerId || !$local['is_unavailability'] ||
+                (!empty($local['id_caldav_calendar']) && $local['id_caldav_calendar'] !== $state['uid']) ||
+                empty($state['local_hash']) || !hash_equals($state['local_hash'], self::localHash($local))) {
+                continue; // Ambiguous or locally changed data is not automatically deleted.
+            }
+            if (!$db->delete('appointments', ['id' => $id, 'id_users_provider' => $providerId, 'is_unavailability' => true])) {
+                throw new RuntimeException('Could not detach imported calendar projection.');
+            }
+            self::forget($provider, $id);
+        }
+
+        // Synthetic recurrence occurrence identifiers are not writable resources.
+        if (!$db->where('id_users_provider', $providerId)->where('is_unavailability', true)
+            ->like('id_caldav_calendar', '-RECURRENCE-')->delete('appointments')) {
+            throw new RuntimeException('Could not detach recurring calendar projections.');
+        }
+
+        // Keep provenance for mapped records that predate the journal.
+        $mapped = $db->where('id_users_provider', $providerId)
+            ->where('id_caldav_calendar IS NOT NULL', null, false)
+            ->where('id_caldav_calendar !=', '')->get('appointments')->result_array();
+        foreach ($mapped as $local) {
+            if (!self::row($provider, (int) $local['id'])) {
+                self::write(self::key($providerId, self::source($provider['settings']), (int) $local['id']), [
+                    'uid' => $local['id_caldav_calendar'], 'ownership' => 'legacy',
+                    'state' => 'clean', 'action' => null, 'local_hash' => null, 'remote_etag' => null,
+                ]);
+            }
         }
     }
 
