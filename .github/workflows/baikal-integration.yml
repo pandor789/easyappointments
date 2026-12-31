@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         auth: [Basic, Digest]
+        baikal: ['0.10.1', '0.13.1']
     services:
       mailpit:
         image: axllent/mailpit:v1.22.3
@@ -37,6 +38,7 @@ jobs:
       APP_ENV: testing
       EA_BAIKAL_FIXTURE: '1'
       EA_BAIKAL_AUTH_TYPE: ${{ matrix.auth }}
+      EA_BAIKAL_VERSION: ${{ matrix.baikal }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +47,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          extensions: gd, mysqli, curl, mbstring, simplexml
+          extensions: gd, mysqli, curl, mbstring, simplexml, pdo_sqlite, xmlreader, dom
 
       - name: Install EA dependencies
         run: composer update --prefer-dist --no-interaction --no-progress
@@ -54,6 +56,7 @@ jobs:
         run: composer test
 
       - name: Start isolated Baikal 0.10.1 (${{ matrix.auth }})
+        if: matrix.baikal == '0.10.1'
         run: |
           set -euo pipefail
           docker run -d --name ea-ci-baikal -p 127.0.0.1:8100:80 ckulka/baikal:0.10.1-apache
@@ -62,6 +65,30 @@ jobs:
             sleep 2
           done
           docker exec -i --user www-data -e EA_BAIKAL_FIXTURE=1 -e EA_BAIKAL_AUTH_TYPE="$EA_BAIKAL_AUTH_TYPE" ea-ci-baikal php < tests/Integration/Baikal/seed-baikal.php
+      
+      - name: Download and start official Baikal 0.13.1 (${{ matrix.auth }})
+        if: matrix.baikal == '0.13.1'
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d "$RUNNER_TEMP/ea-baikal-0131.XXXXXX")
+          curl --fail --silent --show-error --location \
+            -o "$fixture/baikal.zip" \
+            https://github.com/sabre-io/Baikal/releases/download/0.13.1/baikal-0.13.1.zip
+          echo "c24875733394dcf4f2f95bb18dac0e9eacc4392082e1960f08122c18304ccd56  $fixture/baikal.zip" | sha256sum --check
+          unzip -q "$fixture/baikal.zip" -d "$fixture"
+          root="$fixture/baikal"
+          if [ ! -f "$root/html/dav.php" ]; then root="$fixture"; fi
+          test -f "$root/html/dav.php"
+          test -f "$root/vendor/autoload.php"
+          test -f "$root/Core/Resources/Db/SQLite/db.sql"
+          mkdir -p "$root/config"
+          echo "EA_BAIKAL_ROOT=$root" >> "$GITHUB_ENV"
+          EA_BAIKAL_ROOT="$root" php tests/Integration/Baikal/seed-baikal.php
+          EA_BAIKAL_ROOT="$root" bash tests/Integration/Baikal/fixture-server.sh start
+
+      - name: Verify the fixture through authenticated PROPFIND
+        run: |
+          set -euo pipefail
           status=$(curl -sS -o /tmp/baikal-propfind.xml -w '%{http_code}' \
             --anyauth -u ea-ci:ea-ci-disposable-password -X PROPFIND -H 'Depth: 0' \
             -H 'Content-Type: application/xml' \
@@ -111,10 +138,18 @@ jobs:
           set -euo pipefail
           php index.php baikal_acceptance recovery_prepare 2>&1 | tee /tmp/recovery-prepare.txt
           grep -Fx 'RECOVERY PREPARED' /tmp/recovery-prepare.txt
-          docker stop ea-ci-baikal
+          if [ "$EA_BAIKAL_VERSION" = '0.10.1' ]; then
+            docker stop ea-ci-baikal
+          else
+            bash tests/Integration/Baikal/fixture-server.sh stop
+          fi
           php index.php baikal_acceptance recovery_offline 2>&1 | tee /tmp/recovery-offline.txt
           grep -Fx 'RECOVERY OFFLINE PERSISTED' /tmp/recovery-offline.txt
-          docker start ea-ci-baikal
+          if [ "$EA_BAIKAL_VERSION" = '0.10.1' ]; then
+            docker start ea-ci-baikal
+          else
+            bash tests/Integration/Baikal/fixture-server.sh start
+          fi
           for i in {1..30}; do
             if curl -sS -o /dev/null http://127.0.0.1:8100/; then break; fi
             sleep 2
@@ -129,9 +164,15 @@ jobs:
         if: failure()
         run: |
           docker logs ea-ci-baikal 2>&1 | tail -100 || true
+          tail -100 "$RUNNER_TEMP/ea-baikal-0131.log" 2>/dev/null || true
           tail -100 /tmp/ea-http.log 2>/dev/null || true
           find storage/logs -type f -name 'log-*.php' -exec tail -100 {} \; || true
 
-      - name: Remove disposable Baikal container and anonymous volumes
+      - name: Stop disposable Baikal fixture
         if: always()
-        run: docker rm -fv ea-ci-baikal || true
+        run: |
+          if [ "$EA_BAIKAL_VERSION" = '0.10.1' ]; then
+            docker rm -fv ea-ci-baikal || true
+          elif [ -n "${EA_BAIKAL_ROOT:-}" ]; then
+            bash tests/Integration/Baikal/fixture-server.sh stop || true
+          fi
