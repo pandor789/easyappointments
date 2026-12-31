@@ -1,0 +1,65 @@
+name: Build YunoHost LAB candidate
+on:
+  push:
+    branches: ['release/ynh-lab-baikal-central-529d197']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TESTED_SHA: 529d197922b72ec2df5abdbccdeb5f19d601c863
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ynh-lab-1.6.1-baikal-central-529d197
+      ZIP: ea-lab-529d197.zip
+    steps:
+      - name: Require successful CI and real Baikal acceptance
+        run: |
+          set -euo pipefail
+          for run in 53028753944 53028753949; do
+            for i in {1..120}; do
+              details=$(gh api "repos/$GH_REPO/actions/runs/$run")
+              test "$(jq -r .head_sha <<< "$details")" = "$TESTED_SHA"
+              if [ "$(jq -r .status <<< "$details")" = completed ]; then
+                test "$(jq -r .conclusion <<< "$details")" = success
+                break
+              fi
+              if [ "$i" = 120 ]; then exit 1; fi
+              sleep 5
+            done
+          done
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: gd, mysqli, curl, mbstring, simplexml, xmlreader, dom
+      - name: Build full installable source including production dependencies and minified assets
+        run: |
+          set -euo pipefail
+          composer update --prefer-dist --no-interaction --no-progress
+          npm ci
+          npm run build
+          mv easyappointments-1.6.1.zip "$ZIP"
+          unzip -tq "$ZIP"
+          test -f build/vendor/autoload.php
+          test -f build/assets/js/pages/caldav_settings.min.js
+          test -f build/application/controllers/Caldav_settings.php
+          test ! -f build/config.php
+          find build/application/controllers build/application/libraries build/application/views -name '*.php' -print0 | xargs -0 -n1 php -l >/dev/null
+          sha256sum "$ZIP" | tee SHA256SUMS
+      - name: Publish explicitly marked LAB candidate
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$ZIP" SHA256SUMS \
+            --target "$TESTED_SHA" --prerelease \
+            --title "Easy!Appointments LAB • Baïkal / CalDAV" \
+            --notes "Isolated LAB candidate. Source: $TESTED_SHA. Tested with Basic and Digest against Baikal 0.10.1 and 0.13.1. Not deployed to any YunoHost instance."
