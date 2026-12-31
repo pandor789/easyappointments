@@ -15,25 +15,30 @@
  * This module implements the CalDAV settings related HTTP requests.
  */
 App.Http.CaldavSettings = (function () {
-    /**
-     * Save CalDAV settings.
-     *
-     * @param {Array} caldavSettings
-     *
-     * @return {Object}
-     */
-    function save(caldavSettings) {
-        const url = App.Utils.Url.siteUrl('caldav_settings/save');
-
-        const data = {
+    function post(path, data) {
+        return $.post(App.Utils.Url.siteUrl('caldav_settings/' + path), {
             csrf_token: vars('csrf_token'),
-            caldav_settings: caldavSettings,
-        };
-
-        return $.post(url, data);
+            ...data,
+        }, null, 'json');
     }
 
-    return {
-        save,
-    };
+    function status(providerId) {
+        return $.getJSON(App.Utils.Url.siteUrl('caldav_settings/status'), { provider_id: providerId });
+    }
+
+    function discover(providerId, url, username, password) {
+        return post('discover', {
+            provider_id: providerId, caldav_url: url, caldav_username: username, caldav_password: password,
+        });
+    }
+
+    function testSaved(providerId) {
+        return post('test_saved', { provider_id: providerId });
+    }
+
+    function save(value) {
+        return post('save', { caldav_settings: [{ name: 'caldav_allowed_hosts', value }] });
+    }
+
+    return { status, discover, testSaved, save };
 })();

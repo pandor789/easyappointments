@@ -18,6 +18,7 @@ use GuzzleHttp\Handler\CurlHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use Jsvrcek\ICS\Exception\CalendarEventException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -581,7 +582,9 @@ class Caldav_sync
         $scheme = strtolower((string) parse_url($caldav_url, PHP_URL_SCHEME));
         $host = trim((string) parse_url($caldav_url, PHP_URL_HOST), '[]');
 
-        if (!in_array($scheme, ['http', 'https'], true) || empty($host)) {
+        if (!in_array($scheme, ['http', 'https'], true) || empty($host) ||
+            parse_url($caldav_url, PHP_URL_USER) !== null || parse_url($caldav_url, PHP_URL_PASS) !== null ||
+            parse_url($caldav_url, PHP_URL_QUERY) !== null || parse_url($caldav_url, PHP_URL_FRAGMENT) !== null) {
             throw new InvalidArgumentException('Invalid CalDAV URL provided.');
         }
 
@@ -811,6 +814,195 @@ class Caldav_sync
             $this->handle_guzzle_exception($e, 'Failed to test CalDAV connection');
             throw $e;
         }
+    }
+
+    /**
+     * Discover VEVENT calendars without writing a resource or persisting credentials.
+     * Follow only same-origin DAV hrefs using the existing authenticated, SSRF-checked client.
+     */
+    public function discover_calendars(string $url, string $username, string $password): array
+    {
+        $url = trim($url);
+        $client = $this->get_http_client($url, $username, $password);
+        $base = $client->getConfig('base_uri');
+        $path = rtrim($base->getPath(), '/');
+        if ($path === '') {
+            $entry = $base->withPath('/.well-known/caldav');
+        } elseif (str_ends_with($path, '/baikal')) {
+            $entry = $base->withPath($path . '/dav.php/');
+        } else {
+            $entry = $base;
+        }
+
+        return $this->discover_with_client($client, $entry);
+    }
+
+    /**
+     * Inspect an already selected calendar. No PUT/DELETE is performed.
+     */
+    public function inspect_calendar(string $url, string $username, string $password): array
+    {
+        $this->test_connection($url, $username, $password);
+        $client = $this->get_http_client($url, $username, $password);
+        $records = $this->discovery_propfind($client, $client->getConfig('base_uri'), 0);
+        if (count($records) !== 1 || !$records[0]['calendar'] || !$records[0]['events']) {
+            throw new InvalidArgumentException('The chosen resource is not a VEVENT calendar.');
+        }
+
+        return $this->calendar_choice($records[0]);
+    }
+
+    private function discovery_uri(Client $client, UriInterface $from, string $href): UriInterface
+    {
+        if (trim($href) === '') {
+            throw new InvalidArgumentException('CalDAV discovery returned an empty resource URL.');
+        }
+
+        $uri = UriResolver::resolve($from, new Uri(trim($href)));
+        if (!$this->is_same_origin($uri, $client->getConfig('base_uri')) ||
+            $uri->getUserInfo() !== '' || $uri->getQuery() !== '' || $uri->getFragment() !== '') {
+            throw new InvalidArgumentException('CalDAV discovery returned an invalid or cross-origin resource URL.');
+        }
+
+        return $uri;
+    }
+
+    private function calendar_choice(array $record): array
+    {
+        $url = rtrim((string) $record['uri'], '/') . '/';
+
+        return [
+            'url' => $url,
+            'name' => $record['name'] ?: rawurldecode(basename(rtrim($record['uri']->getPath(), '/'))),
+            'writable' => $record['writable'],
+        ];
+    }
+
+    private function discover_with_client(Client $client, UriInterface $entry): array
+    {
+        $records = $this->discovery_propfind($client, $entry, 0);
+        if (count($records) !== 1) {
+            throw new InvalidArgumentException('CalDAV discovery expected one entry resource.');
+        }
+        $record = $records[0];
+
+        if ($record['calendar']) {
+            return $record['events'] ? [$this->calendar_choice($record)] : [];
+        }
+
+        // A server entry point can expose the calendar home directly or through its principal.
+        if (!$record['homes'] && $record['principal']) {
+            $principal_records = $this->discovery_propfind($client, $record['principal'], 0);
+            if (count($principal_records) !== 1) {
+                throw new InvalidArgumentException('CalDAV discovery expected one authenticated principal.');
+            }
+            $record['homes'] = $principal_records[0]['homes'];
+        }
+
+        // Also accept a user-supplied calendar home collection.
+        $homes = $record['homes'] ?: [$record['uri']];
+        if (count($homes) > 10) {
+            throw new InvalidArgumentException('Too many calendar homes returned by the CalDAV server.');
+        }
+
+        $calendars = [];
+        foreach ($homes as $home) {
+            foreach ($this->discovery_propfind($client, $home, 1) as $candidate) {
+                if ($candidate['calendar'] && $candidate['events']) {
+                    $choice = $this->calendar_choice($candidate);
+                    $calendars[$choice['url']] = $choice;
+                }
+            }
+        }
+
+        return array_values($calendars);
+    }
+
+    private function discovery_propfind(Client $client, UriInterface $uri, int $depth): array
+    {
+        $response = $client->request('PROPFIND', (string) $uri, [
+            'headers' => ['Content-Type' => 'application/xml', 'Depth' => (string) $depth],
+            'body' => '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop>' .
+                '<d:resourcetype/><d:displayname/><d:current-user-principal/><c:calendar-home-set/>' .
+                '<d:current-user-privilege-set/><c:supported-calendar-component-set/></d:prop></d:propfind>',
+        ]);
+        if ($response->getStatusCode() !== 207) {
+            throw new InvalidArgumentException('Expected a CalDAV 207 Multi-Status discovery response.');
+        }
+
+        $body = (string) $response->getBody();
+        if (strlen($body) > 2000000 || stripos($body, '<!DOCTYPE') !== false) {
+            throw new InvalidArgumentException('Invalid or excessively large CalDAV discovery response.');
+        }
+        $previous_setting = libxml_use_internal_errors(true);
+        try {
+            $document = new DOMDocument();
+            $loaded = $document->loadXML($body, LIBXML_NONET);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous_setting);
+        }
+        if (!$loaded) {
+            throw new InvalidArgumentException('Invalid CalDAV discovery XML.');
+        }
+
+        $xpath = new DOMXPath($document);
+        $xpath->registerNamespace('d', 'DAV:');
+        $xpath->registerNamespace('c', 'urn:ietf:params:xml:ns:caldav');
+        if ($xpath->query('/d:multistatus')->length !== 1) {
+            throw new InvalidArgumentException('Invalid CalDAV discovery multistatus root.');
+        }
+
+        $records = [];
+        foreach ($xpath->query('/d:multistatus/d:response') as $node) {
+            $status = trim($xpath->evaluate('string(d:status)', $node));
+            if ($status !== '' && !$this->is_successful_dav_status($status)) {
+                continue;
+            }
+
+            $resource_uri = $this->discovery_uri($client, $uri, $xpath->evaluate('string(d:href)', $node));
+            $record = ['uri' => $resource_uri, 'calendar' => false, 'events' => true,
+                'name' => '', 'principal' => null, 'homes' => [], 'writable' => null];
+
+            foreach ($xpath->query('d:propstat', $node) as $propstat) {
+                if (!$this->is_successful_dav_status($xpath->evaluate('string(d:status)', $propstat))) {
+                    continue;
+                }
+                $prop = $xpath->query('d:prop', $propstat)->item(0);
+                if (!$prop) {
+                    continue;
+                }
+                if ($xpath->query('d:resourcetype/c:calendar', $prop)->length) {
+                    $record['calendar'] = true;
+                }
+                if ($xpath->query('d:displayname', $prop)->length) {
+                    $record['name'] = trim($xpath->evaluate('string(d:displayname)', $prop));
+                }
+                $principal = trim($xpath->evaluate('string(d:current-user-principal/d:href)', $prop));
+                if ($principal !== '') {
+                    $record['principal'] = $this->discovery_uri($client, $resource_uri, $principal);
+                }
+                foreach ($xpath->query('c:calendar-home-set/d:href', $prop) as $home) {
+                    $record['homes'][] = $this->discovery_uri($client, $resource_uri, $home->textContent);
+                }
+                if ($xpath->query('c:supported-calendar-component-set', $prop)->length) {
+                    $record['events'] = $xpath->query('c:supported-calendar-component-set/c:comp[@name="VEVENT"]', $prop)->length > 0;
+                }
+                if ($xpath->query('d:current-user-privilege-set', $prop)->length) {
+                    $privileges = [];
+                    foreach ($xpath->query('d:current-user-privilege-set/d:privilege/*', $prop) as $privilege) {
+                        if ($privilege->namespaceURI === 'DAV:') {
+                            $privileges[] = $privilege->localName;
+                        }
+                    }
+                    $record['writable'] = (bool) array_intersect(['all', 'write'], $privileges) ||
+                        !array_diff(['write-content', 'bind', 'unbind'], $privileges);
+                }
+            }
+            $records[] = $record;
+        }
+
+        return $records;
     }
 
     /**

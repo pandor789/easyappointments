@@ -81,7 +81,7 @@ App.Http.Caldav = (function () {
     function syncWithCaldav(providerId) {
         const url = App.Utils.Url.siteUrl('caldav/sync/' + providerId);
 
-        return $.get(url);
+        return $.post(url, { csrf_token: vars('csrf_token') }, null, 'json');
     }
 
     function connectToServer(providerId, caldavUrl, caldavUsername, caldavPassword, allowPrivateHost = false) {

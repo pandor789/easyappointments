@@ -157,6 +157,68 @@ class Baikal_acceptance extends EA_Controller
         }
     }
 
+    /** Exercise the exact HTTP endpoints used by the new administrative page. */
+    private function settings_flow(): void
+    {
+        setting(['require_captcha' => '0']);
+        $web = new Client([
+            'base_uri' => 'http://127.0.0.1:8082/index.php/',
+            'cookies' => true, 'http_errors' => false, 'timeout' => 60,
+            'allow_redirects' => false,
+        ]);
+        $request = function (string $path, array $data = []) use ($web): array {
+            $csrf = $web->getConfig('cookies')->getCookieByName('csrf_cookie');
+            $this->verify($csrf !== null, 'Missing HTTP CSRF cookie.');
+            $response = $web->post($path, ['form_params' => ['csrf_token' => $csrf->getValue(), ...$data]]);
+            $body = (string) $response->getBody();
+            $this->verify($response->getStatusCode() === 200, 'HTTP endpoint failed: ' . $path . ' (' .
+                $response->getStatusCode() . ') ' . substr($body, 0, 500));
+            $result = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+            $this->verify(($result['success'] ?? false) === true, 'Unsuccessful endpoint: ' . $path . ' ' . $body);
+            $this->verify(!str_contains($body, self::PASSWORD), 'Stored password was exposed in an HTTP response.');
+            return $result;
+        };
+        $anonymous = $web->get('caldav_settings/status', ['query' => ['provider_id' => $this->provider['id']]]);
+        $this->verify($anonymous->getStatusCode() === 403, 'Anonymous administrator settings access was allowed.');
+        $web->get('login');
+        $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
+
+        $response = $web->get('integrations');
+        $html = (string) $response->getBody();
+        $this->verify($response->getStatusCode() === 200 && str_contains($html, 'baikal-integration') &&
+            !str_contains($html, 'easyappointments.org/premium'), 'Integration overview is not rendered correctly.');
+        $response = $web->get('caldav_settings');
+        $html = (string) $response->getBody();
+        $this->verify($response->getStatusCode() === 200 && str_contains($html, 'baikal-provider') &&
+            str_contains($html, 'baikal-discover') && !str_contains($html, self::PASSWORD),
+            'Central integration page was not rendered safely.');
+
+        $id = $this->provider['id'];
+        $status = function () use ($web, $id): array {
+            $response = $web->get('caldav_settings/status', ['query' => ['provider_id' => $id]]);
+            $body = (string) $response->getBody();
+            $this->verify($response->getStatusCode() === 200 && !str_contains($body, self::PASSWORD),
+                'Unexpected status response.');
+            return json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        };
+        $this->verify(($status()['enabled'] ?? false) === true, 'Existing configuration is missing.');
+        $request('caldav/disable_provider_sync', ['provider_id' => $id]);
+        $this->verify(($status()['enabled'] ?? true) === false, 'Disconnected status is incorrect.');
+        $credentials = ['provider_id' => $id, 'caldav_username' => self::USER, 'caldav_password' => self::PASSWORD];
+        $found = $request('caldav_settings/discover', $credentials + ['caldav_url' => 'http://127.0.0.1:8100/dav.php/']);
+        $choices = array_column($found['calendars'], null, 'url');
+        $this->verify(isset($choices[self::URL]) && $choices[self::URL]['writable'] !== false,
+            'Discovery did not return the writable default calendar.');
+        $request('caldav/connect_to_server', $credentials + ['caldav_url' => self::URL]);
+        $request('caldav_settings/test_saved', ['provider_id' => $id]);
+        $this->verify($web->get('caldav/sync/' . $id)->getStatusCode() === 405, 'Synchronization accepted unsafe GET.');
+        $request('caldav/sync/' . $id);
+        $after = $status();
+        $this->verify(($after['enabled'] ?? false) === true && !empty($after['last_success']) &&
+            $after['pending'] === 0 && $after['conflicts'] === 0, 'Sync status did not reflect the successful cycle.');
+        $this->passed('Administrative integration page, discovery, connect, test, manual sync, status and disconnect via HTTP');
+    }
+
     private function exercise(): void
     {
         $this->today = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
@@ -178,6 +240,10 @@ class Baikal_acceptance extends EA_Controller
         $this->caldav_sync->test_connection(self::URL, self::USER, self::PASSWORD);
         $this->verify($this->events() === [], 'Fixture calendar is not empty.');
         $this->passed('Authenticated PROPFIND and REPORT on real Baikal');
+        $this->settings_flow();
+        // Refresh the provider in the CLI acceptance process after HTTP disconnect/reconnect.
+        $this->provider = $this->providers_model->find($this->provider['id']);
+        $this->verify($this->events() === [], 'Connection setup modified the empty remote calendar.');
 
         // EA -> Baikal: cron reconciles a local record without an external UID.
         $id = $this->appointments_model->save([

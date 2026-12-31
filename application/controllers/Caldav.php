@@ -49,10 +49,11 @@ class Caldav extends EA_Controller
     public function connect_to_server(): void
     {
         $locked = false;
+        $caldav_url = '';
         try {
             method('post');
 
-            check('provider_id', 'numeric');
+            check('provider_id', 'integer');
             check('caldav_url', 'string');
             check('caldav_username', 'string');
             check('caldav_password', 'string');
@@ -60,24 +61,36 @@ class Caldav extends EA_Controller
 
             $provider_id = request('provider_id');
 
-            if (cannot('edit', PRIV_USERS) && !is_current_provider($provider_id)) {
-                throw new RuntimeException('You do not have the required permissions for this task.');
+            if (!session('user_id') || !can_manage_provider((int) $provider_id) ||
+                (cannot('edit', PRIV_USERS) && !is_current_provider($provider_id))) {
+                json_response(['success' => false, 'message' => 'Forbidden'], 403);
+                return;
             }
 
-            $caldav_url = request('caldav_url');
-            $caldav_username = request('caldav_username');
+            $caldav_url = trim(request('caldav_url'));
+            $caldav_username = trim(request('caldav_username'));
             $caldav_password = request('caldav_password');
 
             Caldav_journal::lock();
             $locked = true;
             $provider = $this->providers_model->find($provider_id);
+            if ((int) $provider['id_roles'] !== $this->providers_model->get_provider_role_id()) {
+                throw new InvalidArgumentException('Invalid provider.');
+            }
+            if (filter_var($provider['settings']['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                throw new InvalidArgumentException(config('language') === 'french'
+                    ? 'Désactivez Google Calendar avant de connecter Baïkal.'
+                    : 'Disable Google Calendar before connecting Baikal.');
+            }
 
-            if (!empty($provider['settings']['caldav_sync']) &&
+            if (filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN) &&
                 Caldav_journal::source($provider['settings']) !== Caldav_journal::source([
                     'caldav_url' => $caldav_url, 'caldav_username' => $caldav_username,
                 ])) {
                 Caldav_journal::assertNoUnsettled($provider);
-                throw new InvalidArgumentException('Disable the current CalDAV source before connecting another calendar.');
+                throw new InvalidArgumentException(config('language') === 'french'
+                    ? 'Déconnectez le calendrier actuel avant de choisir un autre calendrier.'
+                    : 'Disconnect the current calendar before connecting another calendar.');
             }
 
             // The administrator confirmed the host of a server that sits on a private network, so allow it for this
@@ -90,7 +103,12 @@ class Caldav extends EA_Controller
                 $this->caldav_sync->allow_host($caldav_url);
             }
 
-            $this->caldav_sync->test_connection($caldav_url, $caldav_username, $caldav_password);
+            $calendar = $this->caldav_sync->inspect_calendar($caldav_url, $caldav_username, $caldav_password);
+            if ($calendar['writable'] === false) {
+                throw new InvalidArgumentException(config('language') === 'french'
+                    ? 'Ce calendrier est en lecture seule. Sélectionnez un calendrier modifiable.'
+                    : 'This calendar is read-only. Select a writable calendar.');
+            }
 
             // Store the confirmed host only now, so that a failed attempt does not leave it allowed for good.
             $this->caldav_sync->persist_allowed_host();
@@ -104,9 +122,10 @@ class Caldav extends EA_Controller
 
             json_response([
                 'success' => true,
+                'calendar' => $calendar,
             ]);
         } catch (GuzzleException | InvalidArgumentException $e) {
-            log_message('error', 'CalDAV - Connection test failed: ' . $e->getMessage());
+            log_message('error', 'CalDAV - Connection test failed (details omitted).');
 
             $message = lang('calendar_sync_failed');
 
@@ -118,7 +137,7 @@ class Caldav extends EA_Controller
 
             // Offer to allow a host that only failed the private address check, but only to the users who are
             // allowed to change the setting that holds the allowed connection URLs.
-            $blocked_host = can('edit', PRIV_SYSTEM_SETTINGS)
+            $blocked_host = $caldav_url !== '' && can('edit', PRIV_SYSTEM_SETTINGS)
                 ? $this->caldav_sync->get_blocked_host($caldav_url)
                 : null;
 
@@ -168,6 +187,12 @@ class Caldav extends EA_Controller
             $user_id = session('user_id');
 
             if (!$user_id && !is_cli()) {
+                json_response(['success' => false, 'message' => 'Forbidden'], 403);
+                return;
+            }
+
+            if (!is_cli() && strtoupper($CI->input->method()) !== 'POST') {
+                json_response(['success' => false, 'message' => 'Method not allowed'], 405);
                 return;
             }
 
@@ -186,8 +211,10 @@ class Caldav extends EA_Controller
 
             // Check whether the selected provider has the CalDAV Sync enabled.
 
-            if (!$provider['settings']['caldav_sync']) {
-                return; // The selected provider does not have the CalDAV Sync enabled.
+            if ((int) $provider['id_roles'] !== $CI->providers_model->get_provider_role_id() ||
+                !filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                json_response(['success' => false, 'message' => 'CalDAV calendar not configured.'], 409);
+                return;
             }
 
             // Fetch provider's appointments that belong to the sync time period.
@@ -470,6 +497,15 @@ class Caldav extends EA_Controller
                 json_response(['success' => false, 'message' => 'CalDAV Sync: pending automatic retry.', 'pending' => $pending_count], 503);
                 return;
             }
+            // A successful cycle is distinct from a mere connection check or journal update.
+            try {
+                setting(['caldav_last_success_' . $provider['id'] => json_encode([
+                    'source' => Caldav_journal::source($provider['settings']),
+                    'at' => gmdate('c'),
+                ], JSON_THROW_ON_ERROR)]);
+            } catch (Throwable $e) {
+                log_message('error', 'Could not record CalDAV last successful cycle.');
+            }
             json_response([
                 'success' => true,
             ]);
@@ -577,7 +613,7 @@ class Caldav extends EA_Controller
         try {
             method('post');
 
-            check('provider_id', 'numeric');
+            check('provider_id', 'integer');
 
             $provider_id = request('provider_id');
 
@@ -585,13 +621,18 @@ class Caldav extends EA_Controller
                 throw new Exception('Provider id not specified.');
             }
 
-            if (cannot('edit', PRIV_USERS) && !is_current_provider($provider_id)) {
-                throw new RuntimeException('You do not have the required permissions for this task.');
+            if (!session('user_id') || !can_manage_provider((int) $provider_id) ||
+                (cannot('edit', PRIV_USERS) && !is_current_provider($provider_id))) {
+                json_response(['success' => false, 'message' => 'Forbidden'], 403);
+                return;
             }
 
             Caldav_journal::lock();
             $locked = true;
             $provider = $this->providers_model->find($provider_id);
+            if ((int) $provider['id_roles'] !== $this->providers_model->get_provider_role_id()) {
+                throw new InvalidArgumentException('Invalid provider.');
+            }
 
             Caldav_journal::assertNoUnsettled($provider);
             $provider['settings']['caldav_sync'] = false;

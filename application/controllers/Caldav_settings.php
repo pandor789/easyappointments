@@ -18,74 +18,180 @@
  *
  * @package Controllers
  */
+require_once APPPATH . 'libraries/Caldav_journal.php';
+
 class Caldav_settings extends EA_Controller
 {
-    /**
-     * Caldav_settings constructor.
-     */
     public function __construct()
     {
         parent::__construct();
 
-        $this->load->model('roles_model');
-
-        if (cannot('edit', PRIV_SYSTEM_SETTINGS)) {
+        if (!session('user_id') || cannot('edit', PRIV_SYSTEM_SETTINGS) || cannot('edit', PRIV_USERS)) {
             show_error('Forbidden', 403);
         }
+
+        $this->load->model('providers_model');
+        $this->load->model('roles_model');
+        $this->load->library('accounts');
     }
 
-    /**
-     * Render the settings page.
-     */
+    /** Do not send provider records or stored credentials to the browser. */
     public function index(): void
     {
-        $user_id = session('user_id');
+        method('get');
 
+        $providers = array_map(fn($provider) => [
+            'id' => (int) $provider['id'],
+            'name' => trim($provider['first_name'] . ' ' . $provider['last_name']),
+        ], $this->providers_model->get());
+
+        $selected = (int) request('provider_id', 0);
+        if (!in_array($selected, array_column($providers, 'id'), true)) {
+            $selected = $providers[0]['id'] ?? 0;
+        }
+
+        $user_id = session('user_id');
         $role_slug = session('role_slug');
 
-        $caldav_settings = [
-            [
-                'name' => 'caldav_allowed_hosts',
-                'value' => setting('caldav_allowed_hosts', ''),
-            ],
-        ];
+        html_vars([
+            'page_title' => 'Baïkal / CalDAV',
+            'active_menu' => PRIV_SYSTEM_SETTINGS,
+            'user_display_name' => $this->accounts->get_user_display_name($user_id),
+            'privileges' => $this->roles_model->get_permissions_by_slug($role_slug),
+            'baikal_providers' => $providers,
+            'baikal_selected_provider' => $selected,
+            'baikal_allowed_hosts' => setting('caldav_allowed_hosts', ''),
+        ]);
 
         script_vars([
             'user_id' => $user_id,
             'role_slug' => $role_slug,
-            'caldav_settings' => $caldav_settings,
-        ]);
-
-        html_vars([
-            'page_title' => lang('settings'),
-            'active_menu' => PRIV_SYSTEM_SETTINGS,
-            'user_display_name' => $this->accounts->get_user_display_name($user_id),
         ]);
 
         $this->load->view('pages/caldav_settings');
     }
 
-    /**
-     * Save the CalDAV settings.
-     */
+    private function provider(): array
+    {
+        check('provider_id', 'integer');
+        $id = (int) request('provider_id');
+        if ($id <= 0 || !can_manage_provider($id)) {
+            throw new InvalidArgumentException('Invalid provider.');
+        }
+        $provider = $this->providers_model->find($id);
+        if ((int) $provider['id_roles'] !== $this->providers_model->get_provider_role_id()) {
+            throw new InvalidArgumentException('Invalid provider.');
+        }
+        return $provider;
+    }
+
+    /** Read actual connection configuration and journal counts; not an online connectivity claim. */
+    public function status(): void
+    {
+        try {
+            method('get');
+            $provider = $this->provider();
+            $settings = $provider['settings'];
+            $enabled = filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $counts = ['pending' => 0, 'conflict' => 0];
+            $last_success = null;
+            if ($enabled) {
+                foreach (Caldav_journal::entries($provider) as $entry) {
+                    if (isset($counts[$entry['state']])) {
+                        ++$counts[$entry['state']];
+                    }
+                }
+                $stored = json_decode((string) setting('caldav_last_success_' . $provider['id'], ''), true);
+                if (($stored['source'] ?? '') === Caldav_journal::source($settings)) {
+                    $last_success = $stored['at'] ?? null;
+                }
+            }
+
+            json_response(['success' => true, 'enabled' => $enabled,
+                'google_enabled' => filter_var($settings['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                'url' => $enabled ? (string) $settings['caldav_url'] : '',
+                'username' => $enabled ? (string) $settings['caldav_username'] : '',
+                'pending' => $counts['pending'], 'conflicts' => $counts['conflict'],
+                'last_success' => $last_success]);
+        } catch (Throwable $e) {
+            json_exception($e);
+        }
+    }
+
+    /** Read-only discovery. Password is used for this request, not stored or returned. */
+    public function discover(): void
+    {
+        try {
+            method('post');
+            $this->provider();
+            check('caldav_url', 'string');
+            check('caldav_username', 'string');
+            check('caldav_password', 'string');
+            $this->load->library('caldav_sync');
+            $calendars = $this->caldav_sync->discover_calendars(
+                trim(request('caldav_url')),
+                trim(request('caldav_username')),
+                request('caldav_password'),
+            );
+            json_response(['success' => true, 'calendars' => $calendars]);
+        } catch (Throwable $e) {
+            $this->connection_error($e);
+        }
+    }
+
+    /** Recheck a stored connection without sending its password to the browser. */
+    public function test_saved(): void
+    {
+        try {
+            method('post');
+            $provider = $this->provider();
+            $settings = $provider['settings'];
+            if (!filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                throw new InvalidArgumentException('No CalDAV calendar is configured.');
+            }
+            $this->load->library('caldav_sync');
+            $result = $this->caldav_sync->inspect_calendar(
+                $settings['caldav_url'], $settings['caldav_username'], $settings['caldav_password']
+            );
+            json_response(['success' => true, 'calendar' => $result]);
+        } catch (Throwable $e) {
+            $this->connection_error($e);
+        }
+    }
+
+    private function connection_error(Throwable $e): void
+    {
+        $status = $e instanceof \GuzzleHttp\Exception\RequestException && $e->hasResponse()
+            ? $e->getResponse()->getStatusCode() : 0;
+        if ($status === 401) {
+            $message = lang('invalid_credentials_provided');
+        } elseif ($status === 403) {
+            $message = config('language') === 'french' ? 'Accès au calendrier refusé.' : 'Calendar access denied.';
+        } elseif ($e instanceof InvalidArgumentException) {
+            $message = $e->getMessage();
+        } else {
+            // Do not return or log DAV response bodies or credentials.
+            $message = config('language') === 'french'
+                ? 'Le serveur CalDAV ne répond pas correctement. Vérifiez son adresse, le réseau et le certificat.'
+                : 'The CalDAV server did not respond correctly. Check its address, network and certificate.';
+            log_message('error', 'CalDAV settings connection check failed: HTTP ' . $status);
+        }
+        json_response(['success' => false, 'message' => $message], $status === 401 || $status === 403 ? $status : 400);
+    }
+
+    /** Save only the dedicated allow-list; never accept arbitrary setting names. */
     public function save(): void
     {
         try {
-            if (cannot('edit', PRIV_SYSTEM_SETTINGS)) {
-                abort(403, 'Forbidden');
+            method('post');
+            check('caldav_settings', 'array');
+            $settings = request('caldav_settings');
+            if (count($settings) !== 1 || ($settings[0]['name'] ?? '') !== 'caldav_allowed_hosts' ||
+                !is_string($settings[0]['value'] ?? null) || strlen($settings[0]['value']) > 8000) {
+                throw new InvalidArgumentException('Invalid CalDAV allowed hosts setting.');
             }
-
-            check('caldav_settings', 'array|null');
-
-            $caldav_settings = request('caldav_settings', []);
-
-            foreach ($caldav_settings as $caldav_setting) {
-                setting([
-                    $caldav_setting['name'] => $caldav_setting['value'],
-                ]);
-            }
-
-            response();
+            setting(['caldav_allowed_hosts' => trim($settings[0]['value'])]);
+            json_response(['success' => true]);
         } catch (Throwable $e) {
             json_exception($e);
         }

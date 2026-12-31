@@ -27,6 +27,13 @@ App.Utils.CalendarSync = (function () {
 
     const FILTER_TYPE_PROVIDER = 'provider';
     let isSyncing = false;
+    const baikalSettingsUrl = $('#calendar-page').attr('data-baikal-settings-url');
+
+    function openBaikalSettings() {
+        if (!baikalSettingsUrl) return false;
+        window.location.assign(baikalSettingsUrl + '?provider_id=' + encodeURIComponent($selectFilterItem.val()));
+        return true;
+    }
 
     /**
      * Hide the synchronization alert.
@@ -85,6 +92,7 @@ App.Utils.CalendarSync = (function () {
 
         $enableSync.prop('hidden', !canManageSync || hasSync);
         $syncButtonGroup.prop('hidden', !canManageSync || !hasSync);
+        $disableSync.text(hasCaldavSync && !hasGoogleSync && baikalSettingsUrl ? 'Baïkal / CalDAV — ' + lang('configure') : lang('disable_sync'));
     }
 
     function enableGoogleSync() {
@@ -223,6 +231,7 @@ App.Utils.CalendarSync = (function () {
     }
 
     function enableCaldavSync(defaultCaldavUrl = '', defaultCaldavUsername = '', defaultCaldavPassword = '') {
+        if (openBaikalSettings()) return;
         const $container = $(`
             <div>
                 <div class="mb-3">
@@ -381,18 +390,21 @@ App.Utils.CalendarSync = (function () {
                         throw new Error('Provider not found: ' + providerId);
                     }
 
-                    provider.settings.caldav_sync = '0';
-                    provider.settings.caldav_url = null;
-                    provider.settings.caldav_username = null;
-                    provider.settings.caldav_password = null;
-
-                    App.Http.Caldav.disableProviderSync(provider.id);
-
-                    const $selectedOption = $selectFilterItem.find('option:selected');
-
-                    $selectedOption.attr('caldav-sync', '0');
-
-                    updateSyncButtons();
+                    App.Http.Caldav.disableProviderSync(provider.id)
+                        .done((response) => {
+                            if (!response?.success) {
+                                App.Layouts.Backend.displayNotification(response?.message || lang('calendar_sync_failed'));
+                                return;
+                            }
+                            provider.settings.caldav_sync = '0';
+                            provider.settings.caldav_url = null;
+                            provider.settings.caldav_username = null;
+                            provider.settings.caldav_password = null;
+                            $selectFilterItem.find('option:selected').attr('caldav-sync', '0');
+                            updateSyncButtons();
+                            $reloadAppointments.trigger('click');
+                        })
+                        .fail(showSyncAlert);
 
                     messageModal.hide();
                 },
@@ -406,7 +418,11 @@ App.Utils.CalendarSync = (function () {
         hideSyncAlert();
 
         App.Http.Caldav.syncWithCaldav(providerId)
-            .done(() => {
+            .done((response) => {
+                if (!response?.success) {
+                    showSyncAlert({ responseJSON: response });
+                    return;
+                }
                 App.Layouts.Backend.displayNotification(lang('calendar_sync_completed'));
                 $reloadAppointments.trigger('click');
             })
@@ -465,7 +481,7 @@ App.Utils.CalendarSync = (function () {
 
         const hasCalSync = hasSync('caldav');
 
-        if (hasCalSync) {
+        if (hasCalSync && !openBaikalSettings()) {
             disableCaldavSync();
         }
     }

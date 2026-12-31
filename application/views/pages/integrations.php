@@ -16,6 +16,22 @@
                 <?= lang('integrations_info') ?>
             </p>
 
+            <div class="card border-primary mb-4" id="baikal-integration">
+                <div class="card-body d-flex flex-column flex-md-row align-items-md-center gap-3">
+                    <div class="flex-grow-1">
+                        <h5 class="mb-2"><i class="fas fa-calendar-check me-2 text-primary"></i>Baïkal / CalDAV</h5>
+                        <p class="mb-0 text-muted"><?= config('language') === 'french'
+                            ? 'Connectez votre calendrier, choisissez le calendrier à synchroniser et contrôlez les rendez-vous et les indisponibilités.'
+                            : 'Connect your calendar, choose the calendar to sync, and manage appointments and busy times.' ?></p>
+                    </div>
+                    <?php if (can('edit', PRIV_SYSTEM_SETTINGS) && can('edit', PRIV_USERS)): ?>
+                        <a href="<?= site_url('caldav_settings') ?>" class="btn btn-primary flex-shrink-0">
+                            <?= lang('configure') ?>
+                        </a>
+                    <?php endif; ?>
+                </div>
+            </div>
+
             <div class="row">
                 <div class="col-sm-6 mb-4">
                     <div class="card h-100">
@@ -150,29 +166,6 @@
                         </div>
                         <div class="card-footer border-0">
                             <a href="<?= site_url('google_calendar_settings') ?>" class="btn btn-outline-primary w-100">
-                                <i class="fas fa-cogs me-2"></i>
-                                <?= lang('configure') ?>
-                            </a>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="col-sm-6 mb-4">
-                    <div class="card h-100">
-                        <div class="card-header">
-                            <h5 class="fw-light mb-0">
-                                <?= lang('caldav') ?>
-                            </h5>
-                        </div>
-                        <div class="card-body">
-                            <div class="mb-3 integration-info">
-                                <small>
-                                    <?= lang('caldav_info') ?>
-                                </small>
-                            </div>
-                        </div>
-                        <div class="card-footer border-0">
-                            <a href="<?= site_url('caldav_settings') ?>" class="btn btn-outline-primary w-100">
                                 <i class="fas fa-cogs me-2"></i>
                                 <?= lang('configure') ?>
                             </a>
