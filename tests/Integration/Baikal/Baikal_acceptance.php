@@ -161,7 +161,7 @@ class Baikal_acceptance extends EA_Controller
     {
         $this->today = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
         $this->remote = new Client([
-            'base_uri' => self::URL, 'auth' => [self::USER, self::PASSWORD],
+            'base_uri' => self::URL, 'auth' => [self::USER, self::PASSWORD, strtolower(getenv('EA_BAIKAL_AUTH_TYPE') ?: 'Basic')],
             'connect_timeout' => 5, 'timeout' => 15, 'allow_redirects' => false,
         ]);
 
@@ -554,7 +554,7 @@ class Baikal_acceptance extends EA_Controller
     {
         $this->today = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
         $this->provider = $this->providers_model->get()[0];
-        $this->remote = new Client(['base_uri' => self::URL, 'auth' => [self::USER, self::PASSWORD]]);
+        $this->remote = new Client(['base_uri' => self::URL, 'auth' => [self::USER, self::PASSWORD, strtolower(getenv('EA_BAIKAL_AUTH_TYPE') ?: 'Basic')]]);
     }
 
     private function recoveryRecords(): array

@@ -46,11 +46,11 @@ class CaldavSyncTest extends TestCase
             </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
         </d:multistatus>';
 
-    private function assert_calendar_collection(string $body): void
+    private function assert_calendar_collection(string $body, int $status = 207): void
     {
         require_once APPPATH . 'libraries/Caldav_sync.php';
 
-        $handler = HandlerStack::create(new MockHandler([new Response(207, [], $body)]));
+        $handler = HandlerStack::create(new MockHandler([new Response($status, [], $body)]));
 
         $client = new Client(['base_uri' => 'https://example.org/dav/', 'handler' => $handler]);
 
@@ -264,6 +264,39 @@ class CaldavSyncTest extends TestCase
         $caldav_sync->persist_allowed_host();
 
         $this->assertSame("baikal\n192.168.1.50", $GLOBALS['ea_test_settings']['caldav_allowed_hosts']);
+    }
+
+    public function testHttpClientNegotiatesBasicAndDigestWithoutPreemptiveBasicHeader(): void
+    {
+        $client = $this->mocked_http_client([new Response(207)]);
+        $curl = $client->getConfig('curl');
+
+        $this->assertSame(CURLAUTH_BASIC | CURLAUTH_DIGEST, $curl[CURLOPT_HTTPAUTH]);
+        $this->assertSame('user:secret', $curl[CURLOPT_USERPWD]);
+        $this->assertNull($client->getConfig('auth'));
+        $this->assertTrue($client->getConfig('allow_redirects')['strict']);
+    }
+
+    public function testCalendarWithoutMultiStatusIsRejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->assert_calendar_collection(self::CALENDAR_RESPONSE, 200);
+    }
+
+    public function testFailedResourceTypePropstatIsRejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->assert_calendar_collection(str_replace('200 OK', '403 Forbidden', self::CALENDAR_RESPONSE));
+    }
+
+    public function testCalendarMarkerOutsideResourceTypeIsRejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->assert_calendar_collection(str_replace(
+            '<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>',
+            '<d:resourcetype><d:collection/></d:resourcetype><cal:calendar/>',
+            self::CALENDAR_RESPONSE,
+        ));
     }
 
     public function testCalendarCollectionIsAccepted()

@@ -14,6 +14,7 @@
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Handler\CurlHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Uri;
@@ -507,7 +508,10 @@ class Caldav_sync
 
         $base_uri = new Uri(rtrim($caldav_url, '/') . '/');
 
-        $handler_stack = HandlerStack::create();
+        // The cURL handler supports server-driven Basic/Digest negotiation for every DAV
+        // method, including conditional PUT/DELETE. The same-origin middleware still
+        // validates each request before the credentials can be sent.
+        $handler_stack = HandlerStack::create(new CurlHandler());
 
         // Pushed last, this runs after the redirect middleware, so it also sees the requests that a redirect or an
         // absolute href in a server response leads to. Neither may leave the server that was checked above.
@@ -531,8 +535,12 @@ class Caldav_sync
             'headers' => [
                 'Content-Type' => 'text/xml',
             ],
-            'auth' => [$caldav_username, $caldav_password],
             'handler' => $handler_stack,
+            'allow_redirects' => ['strict' => true, 'max' => 5],
+            'curl' => [
+                CURLOPT_HTTPAUTH => CURLAUTH_BASIC | CURLAUTH_DIGEST,
+                CURLOPT_USERPWD => $caldav_username . ':' . $caldav_password,
+            ],
         ];
 
         // Connect to the address that was checked, instead of letting cURL resolve the host again, as a second lookup
@@ -542,7 +550,7 @@ class Caldav_sync
 
             $address = str_contains($pinned_ip, ':') ? '[' . $pinned_ip . ']' : $pinned_ip;
 
-            $options['curl'] = [CURLOPT_RESOLVE => [$base_uri->getHost() . ':' . $port . ':' . $address]];
+            $options['curl'][CURLOPT_RESOLVE] = [$base_uri->getHost() . ':' . $port . ':' . $address];
         }
 
         return new Client($options);
@@ -797,7 +805,8 @@ class Caldav_sync
 
             $server_timezone_object = new DateTimeZone(date_default_timezone_get());
 
-            $this->fetch_events($client, $start_date_time, $end_date_time, $server_timezone_object);
+            $response = $this->fetch_events($client, $start_date_time, $end_date_time, $server_timezone_object);
+            $this->read_calendar_report($response);
         } catch (GuzzleException $e) {
             $this->handle_guzzle_exception($e, 'Failed to test CalDAV connection');
             throw $e;
@@ -820,16 +829,52 @@ class Caldav_sync
             'body' => '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype /></d:prop></d:propfind>',
         ]);
 
-        $body = (string) $response->getBody();
+        if ($response->getStatusCode() !== 207) {
+            throw new InvalidArgumentException('Expected a CalDAV 207 Multi-Status response to PROPFIND.');
+        }
 
-        // Match the CalDAV namespace URI instead of a prefix, as servers are free to pick any.
-        $is_calendar =
-            preg_match('/<([a-zA-Z0-9_.-]+:)?calendar\s*\/?>/', $body) &&
-            str_contains($body, 'urn:ietf:params:xml:ns:caldav');
+        $previous_setting = libxml_use_internal_errors(true);
+        try {
+            $xml = simplexml_load_string((string) $response->getBody(), SimpleXMLElement::class, LIBXML_NONET);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous_setting);
+        }
+
+        if ($xml === false) {
+            throw new InvalidArgumentException('Invalid CalDAV PROPFIND XML.');
+        }
+
+        $xml->registerXPathNamespace('dav', 'DAV:');
+        $responses = $xml->xpath('/dav:multistatus/dav:response');
+        if (!$responses || count($responses) !== 1) {
+            throw new InvalidArgumentException('Expected exactly one resource in the Depth: 0 PROPFIND response.');
+        }
+
+        $dav = $responses[0]->children('DAV:');
+        if (trim((string) $dav->href) === '' ||
+            (isset($dav->status) && !$this->is_successful_dav_status((string) $dav->status))) {
+            throw new InvalidArgumentException('CalDAV calendar resource was not accessible.');
+        }
+
+        $is_calendar = false;
+        foreach ($dav->propstat as $propstat) {
+            $properties = $propstat->children('DAV:');
+            if (!$this->is_successful_dav_status((string) $properties->status)) {
+                continue;
+            }
+
+            $resource_type = $properties->prop->children('DAV:')->resourcetype;
+            if (isset($resource_type) &&
+                isset($resource_type->children('urn:ietf:params:xml:ns:caldav')->calendar)) {
+                $is_calendar = true;
+                break;
+            }
+        }
 
         if (!$is_calendar) {
             throw new InvalidArgumentException(
-                'The provided URL is not a CalDAV calendar, please use the URL of a specific calendar.',
+                'The provided URL is not a readable CalDAV calendar, please use the URL of a specific calendar.',
             );
         }
     }

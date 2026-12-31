@@ -10,7 +10,11 @@ permissions:
 jobs:
   bidirectional-caldav:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        auth: [Basic, Digest]
     services:
       mailpit:
         image: axllent/mailpit:v1.22.3
@@ -32,6 +36,7 @@ jobs:
     env:
       APP_ENV: testing
       EA_BAIKAL_FIXTURE: '1'
+      EA_BAIKAL_AUTH_TYPE: ${{ matrix.auth }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,13 +44,16 @@ jobs:
 
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: '8.5'
           extensions: gd, mysqli, curl, mbstring, simplexml
 
       - name: Install EA dependencies
         run: composer update --prefer-dist --no-interaction --no-progress
 
-      - name: Start isolated Baikal 0.10.1
+      - name: Run unit tests
+        run: composer test
+
+      - name: Start isolated Baikal 0.10.1 (${{ matrix.auth }})
         run: |
           set -euo pipefail
           docker run -d --name ea-ci-baikal -p 127.0.0.1:8100:80 ckulka/baikal:0.10.1-apache
@@ -53,9 +61,9 @@ jobs:
             if curl -sS -o /dev/null http://127.0.0.1:8100/; then break; fi
             sleep 2
           done
-          docker exec -i --user www-data -e EA_BAIKAL_FIXTURE=1 ea-ci-baikal php < tests/Integration/Baikal/seed-baikal.php
+          docker exec -i --user www-data -e EA_BAIKAL_FIXTURE=1 -e EA_BAIKAL_AUTH_TYPE="$EA_BAIKAL_AUTH_TYPE" ea-ci-baikal php < tests/Integration/Baikal/seed-baikal.php
           status=$(curl -sS -o /tmp/baikal-propfind.xml -w '%{http_code}' \
-            -u ea-ci:ea-ci-disposable-password -X PROPFIND -H 'Depth: 0' \
+            --anyauth -u ea-ci:ea-ci-disposable-password -X PROPFIND -H 'Depth: 0' \
             -H 'Content-Type: application/xml' \
             --data '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' \
             http://127.0.0.1:8100/dav.php/calendars/ea-ci/default/)

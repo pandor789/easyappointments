@@ -22,6 +22,10 @@ $db->exec(file_get_contents($root . '/Core/Resources/Db/SQLite/db.sql'));
 $username = 'ea-ci';
 $password = 'ea-ci-disposable-password';
 $realm = 'BaikalDAV';
+$authType = getenv('EA_BAIKAL_AUTH_TYPE') ?: 'Basic';
+if (!in_array($authType, ['Basic', 'Digest'], true)) {
+    throw new RuntimeException('Invalid disposable fixture auth type.');
+}
 $principal = 'principals/' . $username;
 
 $db->beginTransaction();
@@ -47,7 +51,7 @@ $config = [
     'system' => [
         'configured_version' => '0.10.1', 'timezone' => 'Europe/Paris',
         'card_enabled' => false, 'cal_enabled' => true, 'invite_from' => '',
-        'dav_auth_type' => 'Basic', 'admin_passwordhash' => md5(random_bytes(32)),
+        'dav_auth_type' => $authType, 'admin_passwordhash' => md5(random_bytes(32)),
         'failed_access_message' => '', 'auth_realm' => $realm, 'base_uri' => '',
     ],
     'database' => [
