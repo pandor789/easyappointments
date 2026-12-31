@@ -280,6 +280,9 @@ class Caldav extends EA_Controller
                     in_array($journal['reason'], ['calendar_source_changed', 'detached_mapping_unverified'], true)) {
                     continue; // Never adopt a different source or guess a lost mapping.
                 }
+                if (!$journal && Caldav_journal::retireForeignProjection($provider, $local_event)) {
+                    continue; // Only the known obsolete local projection was removed.
+                }
                 if (!$local_event['id_caldav_calendar'] && $journal) {
                     $recovered = Caldav_journal::restoreDetachedMapping($provider, $local_event, $journal);
                     if ($recovered === null) {

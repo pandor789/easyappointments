@@ -309,6 +309,24 @@ class Baikal_acceptance extends EA_Controller
             'Populated reconnect changed or duplicated existing events.');
         $this->provider = $this->providers_model->find($providerId);
         $this->passed('Populated disconnect and same-calendar reconnect via HTTP preserve owned appointments and remote revisions');
+        // Older versions also left detached projections when the calendar URL
+        // or account changed. Emulate the recorded old source, not a second live calendar.
+        $oldProjection = $this->checkBusy($busyUid, $busy['start_datetime'], $busy['end_datetime']);
+        $this->verify($this->db->where('appointment_id', $oldProjection['id'])
+            ->where('provider_id', $providerId)->update('caldav_journal', ['source_key' => hash('sha256', 'old-ci-source')]),
+            'Could not emulate previous source provenance.');
+        $this->verify($this->db->where('id', $oldProjection['id'])
+            ->where('id_users_provider', $providerId)->update('appointments', ['id_caldav_calendar' => null]),
+            'Could not emulate detached previous projection.');
+        $post('caldav/sync/' . $providerId);
+        $fresh = $this->checkBusy($busyUid, $busy['start_datetime'], $busy['end_datetime']);
+        $this->verify((int) $fresh['id'] !== (int) $oldProjection['id'] &&
+            !$this->db->get_where('appointments', ['id' => $oldProjection['id']])->num_rows() &&
+            count($this->events()) === 2 &&
+            $this->remote->get($busyHref)->getHeaderLine('ETag') === $busyTag,
+            'An unchanged historical projection was exported or not retired safely.');
+        $this->passed('Detached projection of previous source retired locally and reimported without DAV write');
+
     }
 
     private function exercise(): void

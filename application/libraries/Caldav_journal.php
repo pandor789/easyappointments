@@ -265,6 +265,45 @@ class Caldav_journal
     }
 
     /**
+     * An unchanged busy projection from a different historical source is not
+     * a local appointment. Remove only that derived local row and its confirmed
+     * projection journal, after the new source's report has succeeded.
+     * The old remote calendar is never contacted or modified.
+     */
+    public static function retireForeignProjection(array $provider, array $local): bool
+    {
+        if (!$local['is_unavailability'] || (int) $local['id_users_provider'] !== (int) $provider['id']) {
+            return false;
+        }
+        $db = self::db();
+        $rows = $db->get_where('caldav_journal', ['appointment_id' => (int) $local['id']])->result_array();
+        if (!$rows) {
+            return false;
+        }
+        foreach ($rows as $row) {
+            if ($row['source_key'] === self::source($provider['settings']) ||
+                (int) $row['provider_id'] !== (int) $provider['id'] ||
+                $row['ownership'] !== 'projection' || $row['state'] !== 'clean' ||
+                empty($row['local_hash']) || !hash_equals($row['local_hash'], self::localHash($local)) ||
+                (!empty($local['id_caldav_calendar']) && $local['id_caldav_calendar'] !== $row['uid'])) {
+                return false; // Any ambiguity, business provenance or local change is retained.
+            }
+        }
+        self::atomicRemote(function () use ($db, $provider, $local, $rows) {
+            if (!$db->delete('appointments', ['id' => (int) $local['id'],
+                'id_users_provider' => (int) $provider['id'], 'is_unavailability' => true])) {
+                throw new RuntimeException('Could not retire a previous calendar projection.');
+            }
+            foreach ($rows as $row) {
+                if (!$db->delete('caldav_journal', ['id' => $row['id'], 'ownership' => 'projection', 'state' => 'clean'])) {
+                    throw new RuntimeException('Could not retire previous projection state.');
+                }
+            }
+        });
+        return true;
+    }
+
+    /**
      * Recover a UID cleared by the old disconnect implementation. The journal
      * is scoped to the current provider and authenticated calendar source;
      * this updates only the local link and never performs a DAV write.
