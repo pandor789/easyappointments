@@ -140,6 +140,7 @@ jobs:
       - name: Run real Baikal bidirectional acceptance scenarios
         run: |
           set -euo pipefail
+          for file in application/views/pages/{mail_center,deleted_appointments}.php application/views/components/rdv_operations.php application/controllers/{Console,Mail_center,Deleted_appointments}.php application/libraries/{Move_history,Rdv_operations}.php; do php -l "$file"; done
           cp tests/Integration/Baikal/Baikal_acceptance.php application/controllers/Baikal_acceptance.php
           php -S 127.0.0.1:8082 -t . > /tmp/ea-http.log 2>&1 &
           http_pid=$!

@@ -135,6 +135,7 @@ $labels = [
     <?php endforeach; ?>
     </div>
     <?php endif; ?>
+    <?php endif; ?>
     <?php if ($history['pages']>1): ?>
     <nav class="mt-3 d-flex justify-content-center align-items-center gap-3">
         <?php foreach ([-1,1] as $dir): $n=$history['page']+$dir; if ($n<1 || $n>$history['pages']) continue; ?>
