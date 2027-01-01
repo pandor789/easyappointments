@@ -1,0 +1,227 @@
+name: Build YunoHost LAB ynh18 candidate
+on:
+  push:
+    branches: ['release/ynh-lab-review-47511e0']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-root-password
+          MARIADB_DATABASE: ea_release_test
+          MARIADB_USER: ea_ci
+          MARIADB_PASSWORD: disposable-ea-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    env:
+      TESTED_SHA: 47511e0830f63f8c9ed0819e392b1a96f4c3c8e4
+      GH_REPO: ${{ github.repository }}
+      TAG: ynh-lab-1.6.1-review-47511e0
+      ZIP: ea-lab-47511e0.zip
+    steps:
+      - name: Require CI, Baikal matrix, browser and ICS fixture acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run in 53191584479 53191584410 53191584459; do
+            for i in {1..120}; do
+              details=$(gh api "repos/$GH_REPO/actions/runs/$run")
+              test "$(jq -r .head_sha <<< "$details")" = "$TESTED_SHA"
+              if [ "$(jq -r .status <<< "$details")" = completed ]; then
+                test "$(jq -r .conclusion <<< "$details")" = success
+                break
+              fi
+              if [ "$i" = 120 ]; then exit 1; fi
+              sleep 5
+            done
+          done
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: gd, mysqli, curl, mbstring, simplexml, xmlreader, dom
+      - name: Build full installable source including minified assets and production dependencies
+        run: |
+          set -euo pipefail
+          composer update --prefer-dist --no-interaction --no-progress
+          npm ci
+          npm run build
+          mv easyappointments-1.6.1.zip "$ZIP"
+          unzip -tq "$ZIP"
+          test -f build/vendor/autoload.php
+          test -f build/assets/js/http/caldav_http_client.min.js
+          test -f build/assets/js/pages/caldav_settings.min.js
+          test -f build/application/controllers/Caldav_settings.php
+          test -f build/application/libraries/Caldav_held_review.php
+          test -f build/application/libraries/Calendar_supervision.php
+          test -f build/application/libraries/Calendar_layers.php
+          test -f build/application/libraries/Calendar_privacy.php
+          test -f build/application/controllers/Data_maintenance.php
+          test -s build/application/migrations/074_add_owavi_booking_fields.php
+          test -s build/application/libraries/Owavi_archive.php
+          test -s build/application/migrations/075_create_mail_attempts.php
+          test -s build/application/libraries/Mail_attempt.php
+          test -s build/application/controllers/Mail_center.php
+          test -s build/application/views/pages/mail_center.php
+          test -s build/application/libraries/Owavi_slots.php
+          test -s build/assets/js/pages/owavi_booking.js
+          test -s build/assets/js/pages/customer_archive.js
+          test -s build/assets/js/pages/owavi_booking.min.js
+          test -s build/assets/js/pages/customer_archive.min.js
+          test -s build/assets/owavi/architecture.webp
+          test -s build/assets/owavi/OFL.txt
+          test -s build/assets/owavi/owavi-v4.min.css
+          test -s build/application/libraries/Agenda_cleanup.php
+          test -s build/application/libraries/Provider_agenda.php
+          test -s build/application/views/components/provider_agenda.php
+          test -s build/application/views/pages/owavi_message.php
+          test -s build/assets/js/pages/provider_agenda.js
+          test -s build/assets/js/pages/provider_agenda.min.js
+          test -s build/assets/img/favicon.ico
+          test -s build/assets/img/logo.png
+          grep -q 'Gestionnaire de RDV' build/application/views/components/backend_header.php
+          grep -q 'rdv-open' build/application/views/pages/calendar.php
+          grep -q 'Liste des rendez-vous' build/application/views/pages/calendar.php
+          grep -q 'calendar?view=list' build/application/views/pages/{calendar,customers,data_maintenance}.php
+          grep -q 'ynh18' build/application/config/app.php
+          grep -q 'rdv-include' build/application/views/components/provider_agenda.php
+          grep -q 'ack_missing' build/assets/js/pages/provider_agenda.min.js
+          grep -q 'bulk_delete' build/application/libraries/Caldav_journal.php
+          grep -q 'Agenda_cleanup::relink' build/application/controllers/Data_maintenance.php
+          grep -q 'waived' build/application/views/pages/mail_center.php
+          grep -q 'maintenance-confirm-controls' build/application/views/pages/data_maintenance.php
+          grep -q 'Alex Tselegidis' build/application/views/pages/credits.php
+          grep -q 'intelligence artificielle' build/application/views/pages/credits.php
+          grep -q 'rdv-credits' build/application/views/components/backend_footer.php
+          test -s build/application/controllers/Credits.php
+          if grep -Eiq 'alextselegidis|Software Development' build/application/views/components/backend_footer.php; then exit 1; fi
+          if grep -Eiq 'class="brand"|<title>OWAVI|class="top"' build/application/views/pages/owavi_*.php; then exit 1; fi
+          if grep -Eq 'overline::?before' build/assets/owavi/owavi-v4.min.css; then exit 1; fi
+          grep -q 'rdv-apply' build/application/views/components/provider_agenda.php
+          grep -q 'Prise de rendez-vous' build/application/views/pages/owavi_booking.php
+          grep -q 'En Présentiel' build/application/views/pages/owavi_booking.php
+          if grep -Eq 'owavi=0|Version classique|Espace professionnel|owavi-portal-enabled' build/application/views/pages/{owavi_booking,owavi_confirmation,booking_settings}.php; then exit 1; fi
+          if grep -Fq "view('pages/booking')" build/application/controllers/Booking.php; then exit 1; fi
+          grep -q 'download-appointment-ics' build/application/views/pages/owavi_confirmation.php
+          grep -q 'calendar-scale' build/application/views/pages/calendar.php
+          test -s build/application/views/pages/owavi_booking.php
+          test -f build/application/libraries/Mirotalk_booking.php
+          test -f build/assets/js/pages/data_maintenance.min.js
+          grep -q 'delete-appointment-in-modal' build/application/views/components/appointments_modal.php
+          grep -q 'download-appointment-ics' build/application/views/pages/booking_confirmation.php
+          grep -q 'mirotalk-booking-settings' build/application/views/pages/booking_settings.php
+          ! grep -R -i -E 'Powered[[:space:]]+by' build/application/views --include='*.php'
+          grep -q 'Calendar_privacy::maskRows' build/application/controllers/Calendar.php
+          grep -q 'Calendar_privacy::mask' build/application/models/Unavailabilities_model.php
+          grep -q 'Calendar timezone' build/assets/js/utils/calendar_default_view.min.js
+          test -f build/application/libraries/Calendar_identity.php
+          grep -q 'remote_cancel_confirmed' build/application/libraries/Caldav_journal.php
+          grep -q 'calendar-identity-save' build/application/views/pages/caldav_settings.php
+          grep -q 'remote-cancel-enabled' build/application/views/pages/caldav_settings.php
+          grep -q 'outlook-calendar-name' build/application/views/pages/outlook_settings.php
+          test -f build/application/libraries/Calendar_subscription.php
+          test -f build/application/controllers/Calendar_feed.php
+          grep -q 'calendar-layer-outlook' build/application/views/pages/calendar.php
+          grep -q 'fc-layer-outlook\|fc-layer-' build/assets/js/utils/calendar_default_view.min.js
+          grep -q 'ea-subscription' build/application/views/pages/caldav_settings.php
+          grep -q 'supervision-run' build/application/views/pages/caldav_settings.php
+          grep -q 'supervision' build/assets/js/http/caldav_settings_http_client.min.js
+          grep -q 'aria-pressed' build/assets/js/http/booking_http_client.min.js
+          test -f build/assets/js/http/caldav_settings_http_client.min.js
+          grep -q 'held_inventory' build/assets/js/http/caldav_settings_http_client.min.js
+          grep -q 'held-review-load' build/application/views/pages/caldav_settings.php
+          grep -q 'held-review-all' build/application/views/pages/caldav_settings.php
+          grep -q 'projection_exact' build/application/libraries/Caldav_held_review.php
+          grep -q 'held-review-plan-summary' build/assets/js/pages/caldav_settings.min.js
+          test -f build/application/controllers/Outlook_settings.php
+          test -f build/application/libraries/Outlook_calendar_store.php
+          test -f build/application/migrations/073_outlook_sources_and_export_scope.php
+          test ! -f build/application/controllers/Baikal_acceptance.php
+          test ! -f build/config.php
+          grep -q 'OWAVI-CALDAV-20261231' build/application/config/app.php
+          grep -q "hash_file('sha256'" build/application/helpers/asset_helper.php
+          find build/application/controllers build/application/libraries build/application/helpers build/application/views -name '*.php' -print0 | xargs -0 -n1 php -l >/dev/null
+          sha256sum "$ZIP" | tee SHA256SUMS
+      - name: Upgrade and restore a disposable previous LAB database from the actual archives
+        env:
+          DB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d "$RUNNER_TEMP/ea-upgrade.XXXXXX")
+          mkdir "$fixture/old" "$fixture/new"
+          curl --fail --silent --show-error --location \
+            -o "$fixture/old.zip" \
+            https://github.com/pandor789/easyappointments/releases/download/ynh-lab-1.6.1-mail-07f7d91/ea-lab-07f7d91.zip
+          echo "7ac923c856485b2509e4e7cbd06f685f08cad097b0cdc91848f20bdb454bb038  $fixture/old.zip" | sha256sum --check
+          unzip -q "$fixture/old.zip" -d "$fixture/old"
+          unzip -q "$ZIP" -d "$fixture/new"
+          cp "$fixture/old/config-sample.php" "$fixture/old/config.php"
+          sed -i "s/DB_HOST = 'mysql'/DB_HOST = '127.0.0.1'/; s/DB_NAME = 'easyappointments'/DB_NAME = 'ea_release_test'/; s/DB_USERNAME = 'user'/DB_USERNAME = 'ea_ci'/; s/DB_PASSWORD = 'password'/DB_PASSWORD = 'disposable-ea-password'/" "$fixture/old/config.php"
+          (cd "$fixture/old" && php index.php console install)
+          sql() { docker exec -i -e MYSQL_PWD=disposable-ea-password "$DB_CONTAINER" mariadb -N -B -u ea_ci "$@"; }
+          test "$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_users')" -gt 0
+          test "$(sql ea_release_test -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='ea_release_test' AND TABLE_NAME='ea_caldav_journal' AND COLUMN_NAME='record_kind'")" = 1
+          users_before=$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_users')
+          for n in {1..24}; do
+            sql ea_release_test -e "INSERT INTO ea_caldav_journal (provider_id,source_key,appointment_id,uid,ownership,state,reason,updated_at) VALUES (1,REPEAT('a',64),$((990000+n)),'disposable-held-record-$n','legacy','held','unverified_legacy_record_type',UTC_TIMESTAMP())"
+          done
+          test "$(sql ea_release_test -e "SELECT COUNT(*) FROM ea_caldav_journal WHERE state='held'")" = 24
+          held_before=$(sql ea_release_test -e "SELECT * FROM ea_caldav_journal WHERE state='held' ORDER BY id")
+          test -n "$held_before"
+          docker exec -e MYSQL_PWD=disposable-ea-password "$DB_CONTAINER" mariadb-dump -u ea_ci --single-transaction ea_release_test > "$fixture/backup.sql"
+          test -s "$fixture/backup.sql"
+          cp "$fixture/old/config.php" "$fixture/new/config.php"
+          cp "$fixture/old/application/config/email.php" "$fixture/new/application/config/email.php"
+          cp -a "$fixture/old/storage/." "$fixture/new/storage/"
+          (cd "$fixture/new" && php index.php console migrate && php index.php console outlook_sync)
+          test "$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_users')" = "$users_before"
+          test "$(sql ea_release_test -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='ea_release_test' AND TABLE_NAME='ea_caldav_journal' AND COLUMN_NAME='record_kind'")" = 1
+          test "$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_outlook_sources')" = 0
+          test "$(sql ea_release_test -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='ea_release_test' AND TABLE_NAME='ea_appointments' AND COLUMN_NAME IN ('owavi_organisation','owavi_local_restore')")" = 2
+          test "$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_appointments WHERE owavi_local_restore=1')" = 0
+          test "$(sql ea_release_test -e "SELECT * FROM ea_caldav_journal WHERE state='held' ORDER BY id")" = "$held_before"
+          docker exec -i -e MYSQL_PWD=disposable-root-password "$DB_CONTAINER" mariadb -u root <<'SQL'
+          CREATE DATABASE ea_release_restore;
+          GRANT ALL PRIVILEGES ON ea_release_restore.* TO 'ea_ci'@'%';
+          SQL
+          sql ea_release_restore < "$fixture/backup.sql"
+          test "$(sql ea_release_restore -e 'SELECT COUNT(*) FROM ea_users')" = "$users_before"
+          test "$(sql ea_release_restore -e "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='ea_release_restore' AND TABLE_NAME='ea_caldav_journal' AND COLUMN_NAME='record_kind'")" = 1
+          test "$(sql ea_release_restore -e "SELECT * FROM ea_caldav_journal WHERE state='held' ORDER BY id")" = "$held_before"
+          test "$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_mail_attempts')" = 0
+          test "$(sql ea_release_test -e 'SELECT COUNT(*) FROM ea_appointment_notification_outbox')" = 0
+          (cd "$fixture/new" && php index.php console appointment_notifications && test -f storage/cache/rdv-mail-worker.stamp)
+          cd "$fixture/new"
+          cat >> application/config/email.php <<'EOF'
+          $config['protocol'] = 'smtp';
+          $config['smtp_host'] = 'mail.invalid';
+          EOF
+          if php index.php console appointment_notifications >"$fixture/guard.log" 2>&1; then exit 1; fi
+          grep -q 'Notification queue left untouched' "$fixture/guard.log"
+          cd "$GITHUB_WORKSPACE"
+          echo 'LAB_ARCHIVE_UPGRADE_AND_RESTORE_PRESERVED_HELD_OK' 
+      - name: Publish explicitly marked LAB candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" "$ZIP" SHA256SUMS \
+            --target "$TESTED_SHA" --prerelease \
+            --title "Easy!Appointments LAB 1.6.1~ynh18 — Gestionnaire de RDV" \
+            --notes "LAB only 1.6.1~ynh18. Tested source $TESTED_SHA. Per-booking review, explicit exception for missing or invalid customer addresses, and verified local repair of protected calendar links. No live deployment. Verify test SMTP, sync and notification timers after upgrade."
