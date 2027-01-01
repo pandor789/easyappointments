@@ -93,9 +93,12 @@ App.Utils.CalendarDefaultView = (function () {
                     new Date(provider.baikal_last_success).toLocaleString(fr ? 'fr-FR' : undefined) :
                     layerLabel('configuré, aucun succès enregistré', 'configured, no success recorded'))
                 : layerLabel('non connecté', 'not connected');
-            div.textContent = provider.provider_name + ' · Baïkal : ' + baikal +
+            const identity = provider.identity || {};
+            const baikalLabel = identity.baikal_name && identity.baikal_name !== 'Baïkal' ? 'Baïkal · ' + identity.baikal_name : 'Baïkal';
+            const outlookLabel = identity.outlook_name && identity.outlook_name !== 'Outlook' ? 'Outlook · ' + identity.outlook_name : 'Outlook';
+            div.textContent = provider.provider_name + ' · ' + baikalLabel + ' : ' + baikal +
                 (provider.baikal_conflicts ? ' · ' + provider.baikal_conflicts + ' ' + layerLabel('conflit(s)', 'conflict(s)') : '') +
-                ' · Outlook : ' + (states[provider.outlook_state] || states.unavailable);
+                ' · ' + outlookLabel + ' : ' + (states[provider.outlook_state] || states.unavailable);
             if (provider.outlook_last_success) div.textContent += ' (' + provider.outlook_last_success + ' UTC)';
             status.appendChild(div);
         });
@@ -123,7 +126,7 @@ App.Utils.CalendarDefaultView = (function () {
             // A linked local appointment is shown as a read-only Baikal mirror
             // only if the journal records its known common revision.
             localRows.filter(row => row.baikal_mirror).forEach(row => {
-                events.push(externalEvent('baikal', 'Baïkal · ' + layerLabel('Rendez-vous synchronisé', 'Synced appointment'),
+                events.push(externalEvent('baikal', (row.baikal_source_label || 'Baïkal') + ' · ' + layerLabel('Rendez-vous synchronisé', 'Synced appointment'),
                     row.start_datetime, row.end_datetime, [row.provider?.first_name, row.provider?.last_name].filter(Boolean).join(' ')));
             });
         }
@@ -140,14 +143,14 @@ App.Utils.CalendarDefaultView = (function () {
             if (row.calendar_source !== 'baikal' && row.calendar_source !== 'external_unknown') return;
             if (!visible[row.calendar_source]) return;
             const source = row.calendar_source;
-            const prefix = source === 'baikal' ? 'Baïkal' : layerLabel('Externe / non vérifié', 'External / unverified');
+            const prefix = source === 'baikal' ? (row.calendar_source_label || 'Baïkal') : layerLabel('Externe / non vérifié', 'External / unverified');
             const notes = row.notes ? String(row.notes).slice(0, 60) : layerLabel('Occupé', 'Busy');
             events.push(externalEvent(source, prefix + ' · ' + notes, row.start_datetime, row.end_datetime,
                 [row.provider?.first_name, row.provider?.last_name].filter(Boolean).join(' ')));
         });
         if (visible.outlook) {
             (response.calendar_layers?.outlook_busy || []).forEach(row => events.push(externalEvent('outlook',
-                'Outlook · ' + layerLabel('Occupé', 'Busy'), row.start_datetime, row.end_datetime, row.provider_name)));
+                (row.source_label || 'Outlook') + ' · ' + layerLabel('Occupé', 'Busy'), row.start_datetime, row.end_datetime, row.provider_name)));
         }
         fullCalendar.addEventSource(events);
         renderLayerStatus(response);
@@ -1010,11 +1013,11 @@ App.Utils.CalendarDefaultView = (function () {
                     ? appointment.service.name
                     : [appointment.provider.first_name, appointment.provider.last_name].filter(Boolean).join(' ');
 
-            const title = customerName ? customerName + ' - ' + type : appointment.service.name;
+            const title = appointment.calendar_title || ('Easy!Appointments · ' + (customerName ? customerName + ' - ' + type : appointment.service.name));
 
             return {
                 id: appointment.id,
-                title: showBaikal && appointment.baikal_mirror ? title + ' · Baïkal' : title,
+                title: showBaikal && appointment.baikal_mirror ? title + ' · ' + (appointment.baikal_source_label || 'Baïkal') : title,
                 classNames: ['fc-layer-easyappointments'].concat(showBaikal && appointment.baikal_mirror ? ['fc-layer-mirror'] : []),
                 start: moment(appointment.start_datetime).toDate(),
                 end: moment(appointment.end_datetime).toDate(),
@@ -1041,7 +1044,7 @@ App.Utils.CalendarDefaultView = (function () {
             }
 
             return {
-                title: lang('unavailability') + notes,
+                title: (unavailability.calendar_source_label || 'Easy!Appointments') + ' · ' + lang('unavailability') + notes,
                 start: moment(unavailability.start_datetime).toDate(),
                 end: moment(unavailability.end_datetime).toDate(),
                 allDay: false,
@@ -1064,7 +1067,7 @@ App.Utils.CalendarDefaultView = (function () {
         if (!blockedPeriods) return [];
 
         return blockedPeriods.map((blockedPeriod) => ({
-            title: blockedPeriod.name,
+            title: 'Easy!Appointments · ' + blockedPeriod.name,
             start: moment(blockedPeriod.start_datetime).toDate(),
             end: moment(blockedPeriod.end_datetime).toDate(),
             allDay: true,

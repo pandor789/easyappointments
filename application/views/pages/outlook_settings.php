@@ -10,6 +10,8 @@ $csrfToken = $security->get_csrf_hash();
 $feedback = vars('outlook_feedback');
 $messages = [
     'connected' => $t('Calendrier connecté et premier relevé validé.', 'Calendar connected and first snapshot verified.'),
+    'renamed' => $t('Nom du calendrier enregistré.', 'Calendar name saved.'),
+    'rename_failed' => $t('Nom du calendrier invalide ou abonnement absent.', 'Invalid calendar name or no subscription.'),
     'refreshed' => $t('Disponibilités actualisées.', 'Busy intervals refreshed.'),
     'disconnected' => $t('Abonnement retiré. Aucun événement Outlook ou Baïkal n’a été modifié.', 'Subscription removed. No Outlook or Baikal events were changed.'),
     'connect_failed' => $t('Connexion impossible. Vérifiez le lien ICS publié (HTTPS), le réseau et le partage. La configuration précédente est conservée.', 'Could not connect. Check the published HTTPS ICS link, network and sharing. Previous setup is preserved.'),
@@ -29,7 +31,7 @@ $messages = [
                 <a class="btn btn-outline-secondary" href="<?= site_url('integrations') ?>"><?= lang('back') ?></a>
             </div>
             <?php if (isset($messages[$feedback])): ?>
-                <div class="alert <?= in_array($feedback, ['connected','refreshed','disconnected'], true) ? 'alert-success' : 'alert-warning' ?>" role="status"><?= e($messages[$feedback]) ?></div>
+                <div class="alert <?= in_array($feedback, ['connected','refreshed','disconnected','renamed'], true) ? 'alert-success' : 'alert-warning' ?>" role="status"><?= e($messages[$feedback]) ?></div>
             <?php endif; ?>
             <form method="get" action="<?= site_url('outlook_settings') ?>" class="card card-body mb-4">
                 <label class="form-label fw-semibold" for="outlook-provider"><?= $t('Prestataire', 'Provider') ?></label>
@@ -55,6 +57,15 @@ $messages = [
                         <?php endif; ?>
                     </div>
                     <?php if ($status['enabled']): ?>
+                        <form method="post" action="<?= site_url('outlook_settings/rename') ?>" class="mb-3">
+                            <input type="hidden" name="<?= e($csrfName) ?>" value="<?= e($csrfToken) ?>">
+                            <input type="hidden" name="provider_id" value="<?= $selected ?>">
+                            <label class="form-label" for="outlook-calendar-name"><?= $t('Nom du calendrier affiché', 'Displayed calendar name') ?></label>
+                            <div class="input-group">
+                                <input class="form-control" id="outlook-calendar-name" name="calendar_name" maxlength="60" value="<?= e($status['name'] ?? 'Outlook') ?>">
+                                <button class="btn btn-outline-primary"><?= $t('Enregistrer', 'Save') ?></button>
+                            </div>
+                        </form>
                         <div class="row g-3">
                             <div class="col-md-6"><div class="text-muted small"><?= $t('Dernière lecture réussie (UTC)', 'Last successful read (UTC)') ?></div><strong><?= e($status['last_success'] ?? '—') ?></strong></div>
                             <div class="col-md-6"><div class="text-muted small"><?= $t('Créneaux occupés consolidés', 'Merged busy intervals') ?></div><strong><?= (int) $status['interval_count'] ?></strong></div>

@@ -73,6 +73,45 @@
                 </div>
             </div>
 
+            <section class="card mb-4" aria-labelledby="calendar-identity-heading">
+                <div class="card-body">
+                    <h5 id="calendar-identity-heading"><?= $t('Identité des calendriers et libellé des rendez-vous', 'Calendar identity and appointment titles') ?></h5>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="calendar-ea-name" class="form-label"><?= $t('Nom du calendrier Easy!Appointments', 'Easy!Appointments calendar name') ?></label>
+                            <input id="calendar-ea-name" class="form-control" maxlength="60" placeholder="Easy!Appointments" disabled>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="calendar-baikal-name" class="form-label"><?= $t('Nom du calendrier Baïkal connecté', 'Connected Baikal calendar name') ?></label>
+                            <input id="calendar-baikal-name" class="form-control" maxlength="60" placeholder="Baïkal" disabled>
+                        </div>
+                        <div class="col-md-8">
+                            <label for="calendar-title-format" class="form-label"><?= $t('Titre des rendez-vous locaux et de leurs miroirs Baïkal', 'Local appointment and Baikal mirror titles') ?></label>
+                            <select class="form-select" id="calendar-title-format" disabled>
+                                <option value="service"><?= $t('Nom du calendrier · Service', 'Calendar name · Service') ?></option>
+                                <option value="service_client"><?= $t('Nom du calendrier · Service · Client', 'Calendar name · Service · Customer') ?></option>
+                                <option value="client_service"><?= $t('Nom du calendrier · Client · Service', 'Calendar name · Customer · Service') ?></option>
+                                <option value="private"><?= $t('Nom du calendrier · Rendez-vous (sans détail)', 'Calendar name · Appointment (no details)') ?></option>
+                            </select>
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end"><button class="btn btn-outline-primary" type="button" id="calendar-identity-save" disabled><?= $t('Enregistrer les noms', 'Save names') ?></button></div>
+                    </div>
+                    <p class="form-text mb-0"><?= $t('La vue agenda change immédiatement. Les titres Baïkal changent lors des prochaines créations ou modifications normales, sans réécriture en masse. Le nom du client n’est inclus que si vous le choisissez. Le flux ICS privé reste anonymisé.', 'The calendar view changes immediately. Baikal titles change on subsequent normal saves, without bulk rewriting. Customer names are included only if selected. The private ICS feed remains anonymous.') ?></p>
+                </div>
+            </section>
+            <section class="card mb-4" aria-labelledby="remote-cancel-heading">
+                <div class="card-body">
+                    <h5 id="remote-cancel-heading"><?= $t('Annulations depuis Baïkal / Thunderbird', 'Cancellations from Baikal / Thunderbird') ?></h5>
+                    <p class="mb-2"><?= $t('Pour une suppression de rendez-vous depuis le calendrier Baïkal, annuler dans Easy!Appointments et notifier le client après vérification. La politique est désactivée par défaut.', 'For a deleted booking in Baikal, cancel in Easy!Appointments and notify the customer after verification. Disabled by default.') ?></p>
+                    <div class="form-check">
+                        <input class="form-check-input" id="remote-cancel-enabled" type="checkbox" disabled>
+                        <label class="form-check-label" for="remote-cancel-enabled"><?= $t('Autoriser les annulations automatiques confirmées sur ce calendrier', 'Allow confirmed automatic cancellations on this calendar') ?></label>
+                    </div>
+                    <button class="btn btn-outline-primary mt-2" id="remote-cancel-save" type="button" disabled><?= $t('Appliquer la politique', 'Apply policy') ?></button>
+                    <p class="form-text mb-0"><?= $t('Après activation, effectuer une synchronisation réussie avant de supprimer un rendez-vous. Deux lectures espacées d’au moins une minute sont nécessaires. Les historiques, conflits, rendez-vous passés et suppressions de plus de trois rendez-vous à la fois restent en revue manuelle. Aucune écriture distante n’est faite par cette réception. Les emails dépendent des réglages de notification et de leur travailleur.', 'After activation, run a successful sync before deleting an appointment. Two reads at least one minute apart are required. Historical items, conflicts, past appointments and more than three simultaneous deletions stay in manual review. Inbound handling does not write remotely. Email depends on notification settings and worker.') ?></p>
+                </div>
+            </section>
+
             <section class="card mb-4" id="ea-subscription" aria-labelledby="ea-subscription-heading">
                 <div class="card-body">
                     <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start">

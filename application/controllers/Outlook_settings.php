@@ -99,6 +99,17 @@ class Outlook_settings extends EA_Controller
         }
     }
 
+    public function rename(): void
+    {
+        if ($this->input->method() !== 'post') show_error('Method not allowed', 405);
+        $id = (int) $this->input->post('provider_id');
+        $provider = $this->provider($id);
+        try {
+            Outlook_calendar_store::rename($provider, $this->input->post('calendar_name'));
+            $this->feedback($id, 'renamed');
+        } catch (Throwable $e) { $this->feedback($id, 'rename_failed'); }
+    }
+
     public function refresh(): void
     {
         if ($this->input->method() !== 'post') {

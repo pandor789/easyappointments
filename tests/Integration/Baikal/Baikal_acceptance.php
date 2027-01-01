@@ -552,6 +552,14 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($status['fresh'] && $status['interval_count'] === 1 &&
             !str_contains(json_encode($stored), 'disposable-secret') &&
             !str_contains(json_encode($status), 'disposable-secret'), 'ICS link was not encrypted or snapshot not ready.');
+        // Naming preferences never change a calendar or expose the secret link.
+        $priorNames = $this->events();
+        $identity = $post('caldav_settings/identity', ['provider_id' => $pid, 'ea_name' => 'OWAVI RDV',
+            'baikal_name' => 'Personnel CI', 'title_format' => 'service']);
+        Outlook_calendar_store::rename($provider, 'Travail CI');
+        $this->verify($identity['identity']['baikal_name'] === 'Personnel CI' &&
+            Outlook_calendar_store::status($provider)['name'] === 'Travail CI' &&
+            $this->events() === $priorNames, 'Calendar naming performed a remote write.');
         $outlookDiagnostic = $post('caldav_settings/supervision', ['provider_id' => $pid]);
         $this->verify($outlookDiagnostic['outlook'] === 'cached' && $outlookDiagnostic['counts']['outlook_intervals'] === 1,
             'Supervision did not examine cached Outlook occupancy.');
@@ -574,6 +582,9 @@ class Baikal_acceptance extends EA_Controller
             count($layers['calendar_layers']['outlook_busy']) === 1 &&
             $layers['calendar_layers']['outlook_busy'][0]['start_datetime'] === $busyStart &&
             $layers['calendar_layers']['providers'][0]['outlook_state'] === 'fresh' &&
+            $layers['calendar_layers']['outlook_busy'][0]['source_label'] === 'Outlook · Travail CI' &&
+            in_array('Baïkal · Personnel CI', array_column($layers['unavailabilities'], 'calendar_source_label'), true) &&
+            in_array('Easy!Appointments · OWAVI RDV', array_column($layers['unavailabilities'], 'calendar_source_label'), true) &&
             !str_contains(json_encode($layers['calendar_layers']), 'disposable-secret'),
             'Calendar overlay does not distinguish the three sources.');
         if (getenv('EA_BROWSER_TEST') === '1') {
@@ -1096,6 +1107,67 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($job($id)['state'] === 'sent' && $job($id)['snapshot'] === null && count($messages()) > $second,
             'Verified cancellation email not sent or retained sensitive snapshot.');
         $this->passed('Customer cancels via POST from the emailed link; verified DAV deletion precedes SMTP delivery');
+
+        // Real remote rescheduling and deletion: opt-in policy, verified ownership, two independent reads, SMTP.
+        $pid = (int) $this->provider['id'];
+        $this->verify(!Caldav_journal::remoteCancellationSince($this->provider), 'Cancellation unexpectedly enabled by default.');
+        $policy = $post('caldav_settings/cancellation_policy', ['provider_id' => $pid, 'enabled' => '1', 'confirm' => '1']);
+        $this->verify($policy['remote_cancellation_enabled'] === true, 'Explicit opt-in failed.');
+        // Fixture clock only; allows aging the first observation without making four matrices sleep.
+        $policyKey = 'owavi_remote_cancel_' . $pid;
+        $policyValue = json_decode(setting($policyKey), true);
+        $policyValue['enabled_at'] = gmdate('Y-m-d H:i:s', time() - 300);
+        setting([$policyKey => json_encode($policyValue, JSON_THROW_ON_ERROR)]);
+        $post('caldav_settings/identity', ['provider_id' => $pid, 'ea_name' => 'OWAVI RDV',
+            'baikal_name' => 'Personnel CI', 'title_format' => 'service_client']);
+        $remoteId = Appointment_notification_outbox::withIntent('save', false, '', fn() => $this->appointments_model->save([
+            'start_datetime' => $this->day(27, '10:00:00'), 'end_datetime' => $this->day(27, '10:30:00'),
+            'id_users_provider' => $pid, 'id_users_customer' => $customer['id'], 'id_services' => $service['id'],
+        ]));
+        $this->sync();
+        $remoteLocal = $this->appointments_model->find($remoteId);
+        $remoteUid = $remoteLocal['id_caldav_calendar'];
+        $remoteHref = rawurlencode($remoteUid) . '.ics';
+        $mirror = Reader::read((string) $this->remote->get($remoteHref)->getBody())->VEVENT;
+        $this->verify(str_contains((string) $mirror->SUMMARY, 'OWAVI RDV') &&
+            str_contains((string) $mirror->SUMMARY, $customer['first_name']) &&
+            !isset($mirror->ATTENDEE) && !isset($mirror->ORGANIZER) && !isset($mirror->VALARM),
+            'DAV mirror title or invitation isolation failed.');
+        $this->move($remoteHref, $this->day(27, '14:00:00'), $this->day(27, '14:30:00'));
+        $this->sync();
+        $this->verify($this->appointments_model->find($remoteId)['start_datetime'] === $this->day(27, '14:00:00') &&
+            (bool) $job($remoteId)['manage_mode'] && $job($remoteId)['state'] === 'waiting', 'External move did not queue an update.');
+        $beforeMove = count($messages());
+        Appointment_notification_outbox::process($t + 200);
+        Appointment_notification_outbox::process($t + 230);
+        $this->verify($job($remoteId)['state'] === 'sent' && count($messages()) > $beforeMove, 'External move did not send its email.');
+        $this->remove($remoteHref);
+        $beforeDelete = count($messages());
+        $this->sync(false, 'manual review');
+        $this->verify($this->appointments_model->find($remoteId) && Caldav_journal::row($this->provider, $remoteId)['reason'] === 'remote_cancel_pending_missing' &&
+            count($messages()) === $beforeDelete, 'First observation cancelled appointment or sent an email prematurely.');
+        $this->sync(false, 'manual review');
+        $this->verify($this->appointments_model->find($remoteId), 'Rapid second sync bypassed cancellation delay.');
+        $this->db->update('caldav_journal', ['updated_at' => gmdate('Y-m-d H:i:s', time() - 61)],
+            ['appointment_id' => $remoteId, 'provider_id' => $pid]);
+        $this->sync();
+        $this->verify(!$this->appointments_model->get(['id' => $remoteId]) &&
+            Caldav_journal::row($this->provider, $remoteId)['reason'] === 'remote_cancel_confirmed' &&
+            $job($remoteId)['state'] === 'waiting' && $job($remoteId)['kind'] === 'delete' &&
+            count($messages()) === $beforeDelete, 'Confirmed remote cancellation was not atomic.');
+        Appointment_notification_outbox::process($t + 260);
+        Appointment_notification_outbox::process($t + 290);
+        $afterDelete = count($messages());
+        $this->verify($job($remoteId)['state'] === 'sent' && $afterDelete > $beforeDelete,
+            'No SMTP cancellation after verified remote deletion.');
+        $this->sync();
+        Appointment_notification_outbox::process($t + 320);
+        $this->verify(count($messages()) === $afterDelete && !$this->appointments_model->get(['id' => $remoteId]),
+            'Remote cancellation was reimported or notification duplicated.');
+        $this->verify($post('caldav_settings/cancellation_policy', ['provider_id' => $pid, 'enabled' => '0'])['remote_cancellation_enabled'] === false,
+            'Disable cancellation policy failed.');
+        $this->passed('Named DAV mirror without invitations, remote move and two-read cancellation delivered verified SMTP once');
+
     }
 
     private function recoverySetup(): void

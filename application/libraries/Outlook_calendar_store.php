@@ -1,6 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
 require_once APPPATH . 'libraries/Ics_busy_source.php';
+require_once APPPATH . 'libraries/Calendar_identity.php';
 
 /**
  * One optional read-only Outlook snapshot per provider. No appointment rows,
@@ -215,6 +216,22 @@ final class Outlook_calendar_store
             self::timestamp($row['last_success']) <= time() + 30;
     }
 
+    public static function name(array $provider): string
+    {
+        $row = self::row((int) $provider['id']);
+        return Calendar_identity::preferences($provider, $row['generation'] ?? null)['outlook_name'];
+    }
+
+    public static function rename(array $provider, mixed $name): void
+    {
+        Caldav_journal::lock();
+        try {
+            $row = self::row((int) $provider['id']);
+            if (!$row) throw new RuntimeException('Calendar is not connected.');
+            Calendar_identity::saveOutlook((int) $provider['id'], $row['generation'], $name);
+        } finally { Caldav_journal::unlock(); }
+    }
+
     /** Safe status for administration; no URL, raw snapshot or event content. */
     public static function status(array $provider): array
     {
@@ -224,6 +241,7 @@ final class Outlook_calendar_store
         }
         return [
             'enabled' => true, 'fresh' => self::fresh($row, $provider),
+            'name' => Calendar_identity::preferences($provider, $row['generation'])['outlook_name'],
             'last_success' => $row['last_success'], 'last_attempt' => $row['last_attempt'],
             'covered_start' => $row['covered_start'], 'covered_end' => $row['covered_end'],
             'last_error' => $row['last_error'], 'interval_count' => count(json_decode($row['intervals'] ?? '[]', true) ?? []),

@@ -113,6 +113,7 @@ class Caldav extends EA_Controller
             // Store the confirmed host only now, so that a failed attempt does not leave it allowed for good.
             $this->caldav_sync->persist_allowed_host();
 
+            if (empty($provider['settings']['caldav_sync'])) Caldav_journal::setRemoteCancellation($provider, false);
             $provider['settings']['caldav_sync'] = true;
             $provider['settings']['caldav_url'] = $caldav_url;
             $provider['settings']['caldav_username'] = $caldav_username;
@@ -254,6 +255,7 @@ class Caldav extends EA_Controller
             $review_count = 0;
             $legacy_recurring_ids = [];
             $ignore_remote_ids = [];
+            $remote_cancellations = [];
 
             // Sync each appointment with CalDAV Calendar by following the project's sync protocol (see documentation).
 
@@ -328,14 +330,13 @@ class Caldav extends EA_Controller
                 );
 
                 if ($action === Calendar_sync_policy::REVIEW) {
-                    // A client appointment is a business record: do not silently cancel it.
-                    Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
+                    if (Caldav_journal::cancellationCandidate($provider, $local_event, $journal, $revision)) {
+                        $remote_cancellations[] = [$local_event, $journal, $revision];
+                    } else {
+                        // Without explicit opt-in and clean provenance, preserve for review.
+                        Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
+                    }
                     $review_count++;
-                    log_message(
-                        'error',
-                        'CalDAV sync: remote cancellation or removal requires review for appointment ID ' .
-                            $local_event['id'],
-                    );
                     continue;
                 }
 
@@ -421,6 +422,15 @@ class Caldav extends EA_Controller
                 }
             }
 
+            // A calendar-wide removal or unexpected bulk change must never trigger automatic customer cancellations.
+            foreach ($remote_cancellations as [$local, $state, $revision]) {
+                if (count($remote_cancellations) > Caldav_journal::REMOTE_CANCEL_BATCH) {
+                    Caldav_journal::review($provider, $local, 'remote_cancel_batch_review');
+                } else {
+                    Caldav_journal::observeRemoteCancellation($provider, $local, $state, $revision);
+                }
+            }
+
             // The recurring projection is replaced atomically. If one import fails,
             // roll back the purge and all imports so that stale availability is retained.
             if (!$CI->db->trans_begin()) {
@@ -442,8 +452,8 @@ class Caldav extends EA_Controller
                 foreach ($caldav_events as $caldav_event) {
                     if (
                         isset($ignore_remote_ids[$caldav_event['id']]) ||
-                        Caldav_journal::blocksImport($provider, $caldav_event['id']) ||
                         $caldav_event['status'] === 'CANCELLED' ||
+                        Caldav_journal::blocksImport($provider, $caldav_event['id']) ||
                         strcasecmp($caldav_event['transparency'] ?? 'OPAQUE', 'TRANSPARENT') === 0 ||
                         $caldav_event['start_datetime'] === $caldav_event['end_datetime']
                     ) {
@@ -645,6 +655,7 @@ class Caldav extends EA_Controller
                 if (filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                     Caldav_journal::detachProjections($provider);
                 }
+                Caldav_journal::setRemoteCancellation($provider, false);
                 $provider['settings']['caldav_sync'] = false;
                 $provider['settings']['caldav_url'] = null;
                 $provider['settings']['caldav_username'] = null;

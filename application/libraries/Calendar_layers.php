@@ -2,6 +2,7 @@
 
 require_once APPPATH . 'libraries/Caldav_journal.php';
 require_once APPPATH . 'libraries/Outlook_calendar_store.php';
+require_once APPPATH . 'libraries/Calendar_identity.php';
 
 /** Read-only presentation of the existing local synchronization state.
  * Visibility never changes availability, queues, appointments or remote calendars.
@@ -24,9 +25,13 @@ final class Calendar_layers
         $entries = [];
         $status = [];
         $outlook = [];
+        $identities = [];
         foreach ($providers as $provider) {
             $id = (int) $provider['id'];
             $byId[$id] = $provider;
+            $identity = Calendar_identity::preferences($provider);
+            $identity['outlook_name'] = Outlook_calendar_store::name($provider);
+            $identities[$id] = $identity;
             $enabled = filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $last = null;
             $conflicts = 0;
@@ -44,12 +49,12 @@ final class Calendar_layers
             $snapshot = Outlook_calendar_store::displayIntervals($provider, $from, $to);
             foreach ($snapshot['intervals'] as $interval) {
                 $outlook[] = [
-                    'provider_id' => $id, 'provider_name' => $name,
+                    'provider_id' => $id, 'provider_name' => $name, 'source_label' => Calendar_identity::label('outlook', $identity['outlook_name']),
                     'start_datetime' => $interval['start_datetime'], 'end_datetime' => $interval['end_datetime'],
                 ];
             }
             $status[] = ['provider_id' => $id, 'provider_name' => $name, 'timezone' => $provider['timezone'],
-                'baikal_enabled' => $enabled, 'baikal_last_success' => $last, 'baikal_conflicts' => $conflicts,
+                'identity' => $identity, 'baikal_enabled' => $enabled, 'baikal_last_success' => $last, 'baikal_conflicts' => $conflicts,
                 'outlook_state' => $snapshot['state'], 'outlook_last_success' => $snapshot['last_success']];
         }
 
@@ -58,6 +63,10 @@ final class Calendar_layers
         foreach ($response['appointments'] as &$row) {
             $id = (int) $row['id_users_provider'];
             $row['calendar_source'] = 'easyappointments';
+            $prefs = $identities[$id] ?? ['ea_name' => 'Easy!Appointments', 'format' => 'service', 'baikal_name' => 'Baïkal'];
+            $row['calendar_title'] = Calendar_identity::appointmentTitle($prefs, $row['service'] ?? [], $row['customer'] ?? []);
+            $row['calendar_source_label'] = Calendar_identity::label('ea', $prefs['ea_name']);
+            $row['baikal_source_label'] = Calendar_identity::label('baikal', $prefs['baikal_name']);
             $row['baikal_mirror'] = self::isKnownMirror($row, $entries[$id][(int) $row['id']] ?? null);
         }
         unset($row);
@@ -76,6 +85,12 @@ final class Calendar_layers
                 // Older and unverified mappings are not editable local blocks.
                 $row['calendar_source'] = 'external_unknown';
             }
+            $prefs = $identities[$id] ?? ['ea_name' => 'Easy!Appointments', 'baikal_name' => 'Baïkal'];
+            $row['calendar_source_label'] = match ($row['calendar_source']) {
+                'easyappointments' => Calendar_identity::label('ea', $prefs['ea_name']),
+                'baikal' => Calendar_identity::label('baikal', $prefs['baikal_name']),
+                default => 'Externe / non vérifié',
+            };
         }
         unset($row);
         $response['calendar_layers'] = ['providers' => $status, 'outlook_busy' => $outlook];

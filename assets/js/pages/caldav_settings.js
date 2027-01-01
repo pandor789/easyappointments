@@ -474,6 +474,9 @@ App.Pages.CaldavSettings = (function () {
         renderSubscription();
         const selected = Boolean($provider.val());
         const connected = Boolean(current?.enabled);
+        $('#calendar-ea-name, #calendar-title-format, #calendar-identity-save').prop('disabled', busy || !current);
+        $('#calendar-baikal-name').prop('disabled', busy || !connected);
+        $('#remote-cancel-enabled, #remote-cancel-save').prop('disabled', busy || !connected || current?.google_enabled);
         const choice = chosenCalendar();
         $provider.prop('disabled', busy || !$provider.find('option').length);
         $('#baikal-connection-fields').prop('disabled', busy || !selected || !current || current.google_enabled);
@@ -533,6 +536,10 @@ App.Pages.CaldavSettings = (function () {
             $badge.addClass('text-bg-secondary').text(t('État inconnu', 'Status unknown'));
         }
         renderSupervisionStatus();
+        $('#calendar-ea-name').val(current?.identity?.ea_name || 'Easy!Appointments');
+        $('#calendar-baikal-name').val(current?.identity?.baikal_name || 'Baïkal');
+        $('#calendar-title-format').val(current?.identity?.format || 'service');
+        $('#remote-cancel-enabled').prop('checked', Boolean(current?.remote_cancellation_enabled));
         $('#baikal-current-url').text(current?.url || '');
         $('#baikal-pending').text(current ? current.pending : '—');
         $('#baikal-conflicts').text(current ? current.conflicts : '—');
@@ -578,6 +585,26 @@ App.Pages.CaldavSettings = (function () {
     }
 
     function initialize() {
+        $('#calendar-identity-save').on('click', () => run(async () => {
+            const data = requireSuccess(await App.Http.CaldavSettings.identity($provider.val(), $('#calendar-ea-name').val(),
+                $('#calendar-baikal-name').val(), $('#calendar-title-format').val()));
+            current.identity = data.identity;
+            renderStatus();
+            notify(t('Noms enregistrés, aucun calendrier distant modifié.', 'Names saved, no remote calendar modified.'), 'success');
+        }));
+        $('#remote-cancel-save').on('click', () => {
+            const enabled = $('#remote-cancel-enabled').prop('checked');
+            if (enabled && !current?.remote_cancellation_enabled &&
+                !window.confirm(t('Autoriser les futures annulations vérifiées de rendez-vous clients depuis ce calendrier Baïkal ? Effectuez une synchronisation réussie après activation.', 'Allow future verified customer appointment cancellations from this Baikal calendar? Run a successful sync after enabling.'))) {
+                $('#remote-cancel-enabled').prop('checked', Boolean(current?.remote_cancellation_enabled)); return;
+            }
+            run(async () => {
+                const data = requireSuccess(await App.Http.CaldavSettings.cancellationPolicy($provider.val(), enabled));
+                current.remote_cancellation_enabled = data.remote_cancellation_enabled;
+                renderStatus();
+                notify(t('Politique enregistrée, aucun rendez-vous modifié.', 'Policy saved, no appointment changed.'), 'success');
+            });
+        });
         $('#ea-subscription-create').on('click', () => {
             if (current?.subscription_enabled && !window.confirm(t('Régénérer ? L’ancien lien Thunderbird cessera de fonctionner.', 'Regenerate? The previous Thunderbird link will stop working.'))) return;
             run(async () => {

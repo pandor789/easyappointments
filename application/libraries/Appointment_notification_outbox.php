@@ -123,7 +123,10 @@ class Appointment_notification_outbox
         $CI->load->library('caldav_sync');
         $remote = $CI->caldav_sync->get_event_revision($provider, $state['uid']);
         if ($job['kind'] === 'delete') {
-            return $state['state'] === 'deleted' && $remote === null;
+            return $state['state'] === 'deleted' && ($remote === null ||
+                (($state['reason'] ?? '') === 'remote_cancel_confirmed' &&
+                    ($remote['event']['status'] ?? '') === 'CANCELLED' &&
+                    ($remote['event']['id'] ?? '') === $state['uid'] && empty($remote['recurring'])));
         }
         return $state['state'] === 'clean' && $state['local_hash'] === $job['revision'] &&
             $remote && $remote['etag'] === $state['remote_etag'] &&

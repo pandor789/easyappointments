@@ -253,6 +253,84 @@ class Caldav_journal
     }
 
     /** Read-only migration inventory; never infer ownership from title or time. */
+    public const REMOTE_CANCEL_DELAY = 60;
+    public const REMOTE_CANCEL_BATCH = 3;
+
+    /** Explicit, source-bound opt-in. A mirror must be verified after opt-in before cancellation is eligible. */
+    public static function remoteCancellationSince(array $provider): ?string
+    {
+        if (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync'])) return null;
+        $stored = json_decode((string) setting('owavi_remote_cancel_' . $provider['id'], ''), true);
+        return is_array($stored) && ($stored['source'] ?? '') === self::source($provider['settings']) &&
+            is_string($stored['enabled_at'] ?? null) ? $stored['enabled_at'] : null;
+    }
+
+    /** Caller holds the common lock and has reloaded the authorized provider. */
+    public static function setRemoteCancellation(array $provider, bool $enabled): void
+    {
+        if ($enabled && (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync']))) {
+            throw new RuntimeException('An exclusive connected CalDAV calendar is required.');
+        }
+        // Re-saving an already enabled setting must not reset its baseline.
+        if ($enabled && self::remoteCancellationSince($provider)) return;
+        setting(['owavi_remote_cancel_' . $provider['id'] => $enabled ? json_encode([
+            'source' => self::source($provider['settings']), 'enabled_at' => gmdate('Y-m-d H:i:s'),
+        ], JSON_THROW_ON_ERROR) : '']);
+    }
+
+    /** No legacy, held, local-edit, historical or past appointment can be automatically cancelled. */
+    public static function cancellationCandidate(array $provider, array $local, ?array $state, ?array $revision): bool
+    {
+        $since = self::remoteCancellationSince($provider);
+        if (!$since || !$state || !empty($local['is_unavailability']) || empty($local['id_users_customer']) ||
+            empty($local['id_services']) || (int) $local['id_users_provider'] !== (int) $provider['id'] ||
+            (int) $state['appointment_id'] !== (int) $local['id'] ||
+            $state['source_key'] !== self::source($provider['settings']) || $state['ownership'] !== 'owned' ||
+            $state['record_kind'] !== 'appointment' || empty($state['remote_etag']) || empty($state['local_hash']) ||
+            $state['uid'] !== ($local['id_caldav_calendar'] ?? '') ||
+            !hash_equals($state['local_hash'], self::localHash($local)) ||
+            $state['updated_at'] < $since ||
+            $local['start_datetime'] <= (new DateTimeImmutable('now', new DateTimeZone($provider['timezone'])))->format('Y-m-d H:i:s')) return false;
+        if ($state['state'] !== 'clean' && !($state['state'] === 'conflict' && $state['action'] === 'review' &&
+            in_array($state['reason'], ['remote_cancel_pending_missing', 'remote_cancel_pending_status'], true))) return false;
+        if ($revision !== null && (($revision['event']['status'] ?? '') !== 'CANCELLED' ||
+            ($revision['event']['id'] ?? '') !== $state['uid'] || !empty($revision['recurring']))) return false;
+        return true;
+    }
+
+    /** Called only after a complete report and independent UID query. No remote write. */
+    public static function observeRemoteCancellation(array $provider, array $local, array $state, ?array $revision): void
+    {
+        if (!self::cancellationCandidate($provider, $local, $state, $revision)) {
+            self::review($provider, $local, 'remote_cancelled_or_missing');
+            return;
+        }
+        $reason = $revision === null ? 'remote_cancel_pending_missing' : 'remote_cancel_pending_status';
+        if ($state['state'] !== 'conflict' || $state['reason'] !== $reason) {
+            self::review($provider, $local, $reason);
+            return;
+        }
+        if (time() - strtotime($state['updated_at'] . ' UTC') < self::REMOTE_CANCEL_DELAY) return;
+
+        // Last direct proof immediately before cancellation, even when the original slot was moved out of the report.
+        $latest = get_instance()->caldav_sync->get_event_revision($provider, $state['uid']);
+        if (($revision === null) !== ($latest === null) || !self::cancellationCandidate($provider, $local, $state, $latest)) return;
+        self::atomicRemote(function () use ($provider, $local, $state, $latest) {
+            $fresh = self::local((int) $local['id']);
+            if (!$fresh || !self::cancellationCandidate($provider, $fresh, $state, $latest)) {
+                throw new RuntimeException('Local appointment changed during remote cancellation.');
+            }
+            // Persist the cancellation email and verified tombstone in the same DB transaction as removal.
+            Appointment_notification_outbox::enqueue($fresh, 'delete', true, 'Annulation depuis le calendrier synchronisé.');
+            get_instance()->appointments_model->delete((int) $fresh['id']);
+            self::write(['id' => $state['id']], [
+                'state' => 'deleted', 'action' => null, 'attempts' => 0, 'retry_at' => null,
+                'reason' => 'remote_cancel_confirmed',
+                'remote_etag' => $latest['etag'] ?? $state['remote_etag'],
+            ]);
+        });
+    }
+
     public static function heldRecords(array $provider): array
     {
         return array_values(array_filter(self::entries($provider), fn($row) => $row['state'] === 'held'));
@@ -510,7 +588,7 @@ class Caldav_journal
     private static function scoped(array $row): bool
     {
         return !empty($row['remote_start']) && !empty($row['remote_end']) &&
-            in_array($row['reason'], ['remote_time_conflict', 'external_overlap', 'remote_cancelled_or_missing'], true);
+            in_array($row['reason'], ['remote_time_conflict', 'external_overlap', 'remote_cancelled_or_missing', 'remote_cancel_pending_missing', 'remote_cancel_pending_status', 'remote_cancel_batch_review'], true);
     }
 
     public static function busyIntervals(array $provider): array

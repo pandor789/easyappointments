@@ -22,6 +22,7 @@ require_once APPPATH . 'libraries/Caldav_journal.php';
 require_once APPPATH . 'libraries/Caldav_held_review.php';
 require_once APPPATH . 'libraries/Calendar_supervision.php';
 require_once APPPATH . 'libraries/Calendar_subscription.php';
+require_once APPPATH . 'libraries/Calendar_identity.php';
 
 class Caldav_settings extends EA_Controller
 {
@@ -122,6 +123,37 @@ class Caldav_settings extends EA_Controller
         }
     }
 
+    /** Names and title format change local preferences only. No DAV write or email. */
+    public function identity(): void
+    {
+        if ($this->input->method() !== 'post') show_error('Method not allowed', 405);
+        Caldav_journal::lock();
+        try {
+            $provider = $this->provider();
+            Calendar_identity::saveLocal($provider, request('ea_name'), request('title_format'), request('baikal_name'));
+            json_response(['success' => true, 'identity' => Calendar_identity::preferences($provider)]);
+        } catch (Throwable $e) {
+            json_response(['success' => false, 'message' => 'Invalid calendar name or title format.'], 400);
+        } finally { Caldav_journal::unlock(); }
+    }
+
+    /** Separate opt-in: the setting itself never synchronizes, sends email or cancels an event. */
+    public function cancellation_policy(): void
+    {
+        if ($this->input->method() !== 'post') show_error('Method not allowed', 405);
+        Caldav_journal::lock();
+        try {
+            $provider = $this->provider();
+            $enabled = request('enabled');
+            if (!in_array($enabled, ['0', '1'], true)) throw new InvalidArgumentException('Invalid policy.');
+            if ($enabled === '1' && request('confirm') !== '1') throw new InvalidArgumentException('Confirmation required.');
+            Caldav_journal::setRemoteCancellation($provider, $enabled === '1');
+            json_response(['success' => true, 'remote_cancellation_enabled' => (bool) Caldav_journal::remoteCancellationSince($provider)]);
+        } catch (Throwable $e) {
+            json_response(['success' => false, 'message' => 'Could not change cancellation policy.'], 400);
+        } finally { Caldav_journal::unlock(); }
+    }
+
     /** Issue or revoke a single provider's private subscription; no calendar changes. */
     public function subscription(): void
     {
@@ -194,6 +226,8 @@ class Caldav_settings extends EA_Controller
                 'pending' => $counts['pending'], 'conflicts' => $counts['conflict'], 'held' => $counts['held'],
                 'last_success' => $last_success, 'outlook' => Outlook_calendar_store::status($provider),
                 'notifications' => Calendar_supervision::notificationStatus($provider),
+                'identity' => Calendar_identity::preferences($provider),
+                'remote_cancellation_enabled' => (bool) Caldav_journal::remoteCancellationSince($provider),
                 'subscription_enabled' => Calendar_subscription::enabled((int) $provider['id'])]);
         } catch (Throwable $e) {
             json_exception($e);

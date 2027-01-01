@@ -8,6 +8,7 @@ on:
       - lab/calendar-review-batch-v1
       - lab/calendar-supervision-v1
       - lab/calendar-layers-v1
+      - lab/calendar-identities-v1
 permissions:
   contents: read
 jobs:
@@ -31,6 +32,8 @@ jobs:
       - run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
       - name: Lint changed calendar application and acceptance code
         run: |
+          php -l application/libraries/Calendar_identity.php
+          php -l application/controllers/Outlook_settings.php
           php -l application/libraries/Calendar_layers.php
           php -l application/libraries/Calendar_subscription.php
           php -l application/controllers/Calendar_feed.php
@@ -61,3 +64,4 @@ jobs:
       - run: php tests/Integration/Ics/ics_busy_source_test.php
       - run: php tests/Integration/Ics/calendar_supervision_test.php
       - run: php tests/Integration/Ics/calendar_layers_subscription_test.php
+      - run: php tests/Integration/Ics/calendar_identity_test.php

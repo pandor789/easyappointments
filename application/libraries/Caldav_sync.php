@@ -231,6 +231,7 @@ class Caldav_sync
         }
         return [
             'etag' => $resource['etag'],
+            'recurring' => $resource['recurring'],
             'event' => $this->convert_caldav_event_to_array_event($resource['event'], new DateTimeZone($provider['timezone'])),
         ];
     }
@@ -1214,7 +1215,15 @@ class Caldav_sync
     ): string {
         $ics_file = $this->CI->ics_file->get_stream($appointment, $service, $provider, $customer);
 
-        return str_replace('METHOD:REQUEST', '', $ics_file);
+        // Baïkal receives a calendar mirror, never an iTIP invitation.
+        // Customer notifications are owned by the EA outbox, not Thunderbird.
+        $calendar = Reader::read($ics_file);
+        unset($calendar->METHOD);
+        $event = $calendar->VEVENT;
+        require_once APPPATH . 'libraries/Calendar_identity.php';
+        $event->SUMMARY = Calendar_identity::appointmentTitle(Calendar_identity::preferences($provider), $service, $customer);
+        unset($event->ATTENDEE, $event->ORGANIZER, $event->VALARM);
+        return $calendar->serialize();
     }
 
     /**

@@ -46,7 +46,7 @@ final class Calendar_subscription
         $tz = new DateTimeZone($provider['timezone']);
         $calendar = new VCalendar();
         $calendar->PRODID = '-//OWAVI//EasyAppointments LAB Calendar//EN';
-        $calendar->add('X-WR-CALNAME', 'Easy!Appointments LAB');
+        $calendar->add('X-WR-CALNAME', $provider['calendar_feed_name'] ?? 'Easy!Appointments LAB');
         $calendar->CALSCALE = 'GREGORIAN';
         foreach ($rows as $row) {
             if (!empty($row['is_unavailability']) || (int) $row['id_users_provider'] !== (int) $provider['id']) {
@@ -86,6 +86,8 @@ final class Calendar_subscription
             ->where('start_datetime <', $today->modify('+365 days')->format('Y-m-d H:i:s'))
             ->order_by('start_datetime')->order_by('id')->limit(5001)->get('appointments')->result_array();
         if (count($rows) > 5000) throw new RuntimeException('Calendar subscription exceeds safe limit.');
+        require_once APPPATH . 'libraries/Calendar_identity.php';
+        $provider['calendar_feed_name'] = Calendar_identity::preferences($provider)['ea_name'];
         return self::serialize($provider, $rows, (string) config('encryption_key'));
     }
 }
