@@ -2,7 +2,7 @@
 
 <?php section('content'); ?>
 
-<div class="container-fluid backend-page pt-0 pb-0" id="calendar-page"
+<div class="container-fluid backend-page pt-0 pb-0" id="calendar-page" <?= vars('show_list') ? 'hidden' : '' ?>
     <?php if (can('edit', PRIV_SYSTEM_SETTINGS) && can('edit', PRIV_USERS)): ?>
         data-baikal-settings-url="<?= html_escape(site_url('caldav_settings')) ?>"
     <?php endif; ?>>
@@ -18,10 +18,12 @@
             </div>
         </div>
 
+        <div class="rdv-switch">
+            <a id="rdv-open" class="btn btn-primary" aria-controls="rdv-list" href="<?= e(site_url('calendar?view=list')) ?>">
+                <i class="fas fa-list-ul me-2" aria-hidden="true"></i><?= config('language') === 'french' ? 'Liste des rendez-vous' : 'Appointment list' ?>
+            </a>
+        </div>
         <div id="calendar-actions" class="col-lg-9 text-md-end">
-            <button id="rdv-open" type="button" class="btn btn-light" aria-controls="rdv-list">
-                <i class="fas fa-list-ul me-1" aria-hidden="true"></i> <?= config('language') === 'french' ? 'Liste' : 'List' ?>
-            </button>
             <?php if (vars('calendar_view') === CALENDAR_VIEW_DEFAULT): ?>
                 <button
                     id="enable-sync"
@@ -178,7 +180,7 @@
     </div>
 </div>
 
-<?php component('provider_agenda', ['list_providers'=>vars('list_providers')]); ?>
+<?php component('provider_agenda', ['list_providers'=>vars('list_providers'), 'show_list'=>vars('show_list'), 'calendar_view'=>vars('calendar_view')]); ?>
 <!-- Page Components -->
 
 <?php component('appointments_modal', [

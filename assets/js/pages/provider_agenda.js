@@ -117,7 +117,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (!provider.value) {
             el('results').removeAttribute('aria-busy');
-            el('status').textContent = t('Choisissez un prestataire pour afficher ses rendez-vous.','Select a provider to see bookings.');
+            el('status').textContent = provider.options.length === 1 ?
+                t('Aucun prestataire accessible avec ce compte.', 'No providers available to this account.') :
+                t('Choisissez un prestataire pour afficher ses rendez-vous.', 'Select a provider to see bookings.');
             return;
         }
         el('status').textContent = t('Chargement…','Loading…');
@@ -145,18 +147,29 @@ document.addEventListener('DOMContentLoaded', () => {
             if (revision === generation) el('results').removeAttribute('aria-busy');
         }
     }
-    el('open').onclick = () => {
-        const current = document.querySelector('#select-filter-item option:checked');
-        if (current?.getAttribute('type') === 'provider') provider.value = current.value;
-        if (!provider.value && provider.options.length === 2) provider.selectedIndex = 1;
+    // Keep the list address usable after login, reload, browser back and forward.
+    // Only the provider ID is in the URL. No search terms, contact data or action flags.
+    const entry = el('open'), back = el('back');
+    const address = () => {
+        const url = new URL(entry.href);
+        if (provider.value) url.searchParams.set('provider_id',provider.value);
+        return url.href;
+    };
+    const showList = requested => {
+        provider.value = requested || '';
+        if (!requested && provider.options.length === 2) provider.selectedIndex = 1;
         grid.hidden = true;
         root.hidden = false;
-        el('heading').focus();
         search.value = ''; period = 'all'; announce(); refresh(true);
+        el('heading').focus({preventScroll:true});
+        window.scrollTo(0,0);
+        if (requested && !provider.value) {
+            announce(t('Prestataire indisponible pour ce compte.', 'Provider unavailable for this account.'));
+        }
     };
-    el('back').onclick = () => {
-        if (clearing) return;
+    const showGrid = () => {
         ++generation; clearTimeout(pending);
+        if (dialog?.open) dialog.close();
         root.hidden = true;
         grid.hidden = false;
         el('results').replaceChildren();
@@ -164,12 +177,36 @@ document.addEventListener('DOMContentLoaded', () => {
         if (option) { option.selected = true; window.jQuery('#select-filter-item').trigger('change'); }
         else window.jQuery('#reload-appointments').trigger('click');
         window.dispatchEvent(new Event('resize'));
-        el('open').focus();
+        entry.focus();
     };
+    const plainClick = event => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !event.button;
+    entry.onclick = event => {
+        if (!plainClick(event)) return;
+        event.preventDefault();
+        const current = document.querySelector('#select-filter-item option:checked');
+        showList(current?.getAttribute('type') === 'provider' ? current.value : '');
+        history.pushState(null,'',address());
+    };
+    back.onclick = event => {
+        if (!plainClick(event)) return;
+        event.preventDefault();
+        if (clearing) return;
+        history.pushState(null,'',back.href);
+        showGrid();
+    };
+    const restoreLocation = () => {
+        const params = new URL(location.href).searchParams;
+        if (clearing) { history.replaceState(null,'',address()); return; }
+        if (dialog?.open) dialog.close();
+        if (params.get('view') === 'list') showList(params.get('provider_id'));
+        else if (!root.hidden) showGrid();
+    };
+    window.addEventListener('popstate',restoreLocation);
+    if (!root.hidden) restoreLocation();
     window.jQuery('#appointments-modal').on('hidden.bs.modal', () => {
         if (editing && !root.hidden) { editing = false; refresh(); }
     });
-    provider.onchange = () => { announce(); search.value = ''; period = 'all'; refresh(true); };
+    provider.onchange = () => { history.replaceState(null,'',address()); announce(); search.value = ''; period = 'all'; refresh(true); };
     panelButtons.forEach(b => b.onclick = () => { period = b.dataset.period; refresh(true); });
     search.oninput = () => { clearTimeout(pending); pending = setTimeout(()=>refresh(true),240); };
     el('prev').onclick = () => { --page; refresh(); el('heading').focus(); };

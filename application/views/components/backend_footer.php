@@ -5,21 +5,12 @@
  * @var string $user_display_name
  */
 ?>
-<div id="footer" class="d-lg-flex justify-content-lg-start align-items-lg-center p-2 text-center text-lg-left mt-auto bg-body border-top" style="font-size: 11px;">
-    <div class="mb-3 me-lg-5 mb-lg-0">
-        <img class="me-1" src="<?= base_url('assets/img/logo-16x16.png') ?>" alt="Easy!Appointments Logo">
-
-        <a href="https://easyappointments.org" target="_blank">Easy!Appointments</a>
-
-        <span>v<?= config('version') ?></span>
-    </div>
-
-    <div class="mb-3 me-lg-5 mb-lg-0">
-        <img class="me-1" src="<?= base_url('assets/img/alextselegidis-logo-16x16.png') ?>" alt="Alex Tselegidis Logo">
-
-        <a href="https://alextselegidis.com" target="_blank">Alex Tselegidis</a>
-
-        &copy; <?= date('Y') ?> - Software Development
+<div id="footer" class="d-lg-flex justify-content-lg-start align-items-lg-center p-2 text-center text-lg-left mt-auto bg-body border-top" style="font-size: .82rem;">
+    <div class="mb-2 me-lg-4 mb-lg-0">
+        <a id="rdv-credits" href="<?= e(site_url('credits')) ?>" class="fw-semibold">
+            <?= config('language') === 'french' ? 'Crédits' : 'Credits' ?>
+        </a>
+        <span class="ms-2">LAB · <?= e(config('lab_version')) ?></span>
     </div>
 
     <div class="mb-3 me-lg-5 mb-lg-0">
@@ -37,7 +28,7 @@
     </div>
 
     <div class="mb-3 me-lg-5 mb-lg-0">
-        <a href="<?= site_url('appointments') ?>">
+        <a href="<?= site_url('booking') ?>">
             <?= lang('go_to_booking_page') ?>
         </a>
     </div>

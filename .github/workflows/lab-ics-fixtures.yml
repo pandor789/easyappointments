@@ -13,6 +13,7 @@ on:
       - lab/booking-lifecycle-v1
       - lab/owavi-v4
       - lab/owavi-agenda-v5
+      - lab/rdv-access-v6
 permissions:
   contents: read
 jobs:
@@ -36,6 +37,10 @@ jobs:
       - run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
       - name: Lint changed calendar application and acceptance code
         run: |
+          php -l application/controllers/Credits.php
+          php -l application/views/pages/credits.php
+          php -l application/views/pages/data_maintenance.php
+          php -l application/views/components/provider_agenda.php
           php -l application/libraries/Calendar_identity.php
           php -l application/controllers/Outlook_settings.php
           php -l application/libraries/Calendar_layers.php

@@ -126,9 +126,14 @@ class Calendar extends EA_Controller
     {
         method('get');
 
-        session([
-            'dest_url' => site_url('calendar/index' . (!empty($appointment_hash) ? '/' . $appointment_hash : '')),
-        ]);
+        // A bookmark opens the read-only list, never a maintenance action.
+        $show_list = $appointment_hash === '' && request('view') === 'list';
+        $chosen = filter_var(request('provider_id'), FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        $destination = $show_list
+            ? 'calendar?view=list' . ($chosen ? '&provider_id=' . $chosen : '')
+            : 'calendar' . ($appointment_hash !== '' ? '/index/' . $appointment_hash : '');
+        session(['dest_url' => site_url($destination)]);
+        $this->output->set_header('Cache-Control: no-store, private');
 
         $user_id = session('user_id');
 
@@ -213,7 +218,11 @@ class Calendar extends EA_Controller
             }),
         );
 
-        $calendar_view = request('view', $user['settings']['calendar_view']);
+        // List uses the native appointment editor with a valid underlying calendar view.
+        $calendar_view = $show_list ? CALENDAR_VIEW_DEFAULT : request('view', $user['settings']['calendar_view']);
+        if (!in_array($calendar_view, [CALENDAR_VIEW_DEFAULT,CALENDAR_VIEW_TABLE], true)) {
+            $calendar_view = CALENDAR_VIEW_DEFAULT;
+        }
 
         $appointment_status_options = setting('appointment_status_options');
 
@@ -258,7 +267,8 @@ class Calendar extends EA_Controller
         ]);
 
         html_vars([
-            'page_title' => lang('calendar'),
+            'page_title' => $show_list ? (config('language') === 'french' ? 'Liste des rendez-vous' : 'Appointment list') : lang('calendar'),
+            'show_list' => $show_list,
             'active_menu' => PRIV_APPOINTMENTS,
             'list_providers' => array_map(static fn($p) => ['id'=>(int)$p['id'],'label'=>trim($p['first_name'].' '.$p['last_name'])],
                 array_filter($this->providers_model->get(), static fn($p) => can_manage_provider((int)$p['id']))),

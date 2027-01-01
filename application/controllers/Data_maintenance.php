@@ -26,11 +26,30 @@ final class Data_maintenance extends EA_Controller
     public function index(): void
     {
         method('get');
-        $providers = array_map(fn($p) => ['id' => (int) $p['id'], 'name' => trim($p['first_name'] . ' ' . $p['last_name'])],
-            $this->providers_model->get());
-        html_vars(['page_title' => 'Data maintenance', 'active_menu' => PRIV_SYSTEM_SETTINGS,
-            'user_display_name' => $this->accounts->get_user_display_name(session('user_id')), 'maintenance_providers' => $providers]);
+        $this->output->set_header('Cache-Control: no-store, private');
+        html_vars(['page_title' => config('language') === 'french' ? 'Gestion des données' : 'Data maintenance',
+            'active_menu' => PRIV_SYSTEM_SETTINGS,
+            'user_display_name' => $this->accounts->get_user_display_name(session('user_id')),
+            'maintenance_providers' => $this->agendaCounts()]);
         $this->load->view('pages/data_maintenance');
+    }
+
+    /** Count the rows that actually block erasure, even for an inactive provider. */
+    private function agendaCounts(): array
+    {
+        if (cannot('view', PRIV_APPOINTMENTS)) return [];
+        $counts = $this->db->select('id_users_provider, COUNT(*) AS quantity', false)
+            ->where('is_unavailability',0)->group_by('id_users_provider')
+            ->get('appointments')->result_array();
+        $byId = array_column($counts, 'quantity', 'id_users_provider');
+        $rows = [];
+        foreach ($this->providers_model->get(null, null, null, 'last_name ASC') as $provider) {
+            $id = (int) $provider['id'];
+            if (!can_manage_provider($id)) continue;
+            $rows[] = ['id'=>$id, 'name'=>trim($provider['first_name'].' '.$provider['last_name']),
+                'count'=>(int)($byId[$id] ?? 0)];
+        }
+        return $rows;
     }
 
     private function provider(int $id): array
@@ -65,17 +84,23 @@ final class Data_maintenance extends EA_Controller
                 $items[] = ['id' => (int) $customer['id'], 'revision' => hash('sha256', json_encode($customer, JSON_THROW_ON_ERROR))];
             }
             $prior = $reason ? 0 : count($customers);
-            $phrase = 'ERASE CUSTOMERS';
+            $phrase = config('language') === 'french' ? 'EFFACER LES FICHES' : 'ERASE CUSTOMERS';
         } else throw new InvalidArgumentException('Invalid maintenance action.');
         // Fingerprint exact candidate batch + counts, source revisions, and current safety gates.
         $fingerprint = hash('sha256', json_encode([$kind, $id, $items, $blocked, $future, $prior, $reason], JSON_THROW_ON_ERROR));
-        return compact('items', 'blocked', 'future', 'prior', 'reason', 'phrase', 'fingerprint');
+        return compact('items', 'blocked', 'future', 'prior', 'reason', 'phrase', 'fingerprint') +
+            ['appointments'=>(int)$active, 'notifications'=>(int)$unresolved,
+                'providers'=>$active ? $this->agendaCounts() : []];
     }
 
     private function publicPlan(array $plan): array
     {
         $plan['batch'] = count($plan['items']);
         unset($plan['items'],$plan['next']);
+        if (isset($plan['appointments']) && ($plan['reason'] || !$plan['batch'])) {
+            // A disabled control must never invite an irreversible action.
+            $plan['phrase'] = null;
+        }
         return $plan;
     }
 

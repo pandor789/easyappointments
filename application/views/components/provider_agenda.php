@@ -4,9 +4,9 @@ $t = static fn($f,$e) => $fr ? $f : $e;
 $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTINGS)
     && can('delete', PRIV_APPOINTMENTS) && can('delete', PRIV_CUSTOMERS);
 ?>
-<section id="rdv-list" hidden aria-labelledby="rdv-heading" data-fr="<?= (int)$fr ?>" data-edit="<?= (int)can('edit', PRIV_APPOINTMENTS) ?>">
+<section id="rdv-list" <?= vars('show_list') ? '' : 'hidden' ?> aria-labelledby="rdv-heading" data-fr="<?= (int)$fr ?>" data-edit="<?= (int)can('edit', PRIV_APPOINTMENTS) ?>">
     <header class="rdv-header">
-        <div><button id="rdv-back" class="btn btn-link" type="button"><i class="fas fa-arrow-left me-2" aria-hidden="true"></i><?= $t('Retour à l’agenda','Back to calendar') ?></button>
+        <div><a id="rdv-back" class="btn btn-link" href="<?= e(site_url(vars('calendar_view') === CALENDAR_VIEW_TABLE ? 'calendar?view=table' : 'calendar')) ?>"><i class="fas fa-arrow-left me-2" aria-hidden="true"></i><?= $t('Retour à l’agenda','Back to calendar') ?></a>
             <h1 id="rdv-heading" tabindex="-1"><?= $t('Liste des rendez-vous','Appointment list') ?></h1></div>
         <label for="rdv-provider"><?= lang('provider') ?>
             <select id="rdv-provider" class="form-select mt-1">
@@ -17,6 +17,7 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
             </select>
         </label>
     </header>
+    <noscript><?= $t('Activez JavaScript pour consulter les rendez-vous.', 'Enable JavaScript to view appointments.') ?></noscript>
     <div class="rdv-filters">
         <div class="rdv-periods" role="group" aria-label="<?= $t('Période','Period') ?>">
             <?php foreach (['all'=>$t('Tous','All'), 'future'=>$t('À venir','Upcoming'), 'past'=>$t('Historique','History')] as $value=>$label): ?>
@@ -30,6 +31,16 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
     </div>
     <div id="rdv-feedback" tabindex="-1" role="status" hidden></div>
     <p id="rdv-status" class="mb-2" role="status"></p>
+    <?php if ($bulk): ?>
+    <aside id="rdv-danger" hidden aria-labelledby="rdv-danger-title">
+        <div><h2 id="rdv-danger-title"><i class="fas fa-triangle-exclamation me-2" aria-hidden="true"></i><?= $t('Zone de danger','Danger zone') ?></h2>
+            <p><?= $t('Ce bouton ouvre un aperçu pour toutes les pages. Les filtres ne limitent pas la suppression. Les fiches clients, indisponibilités et événements externes sont conservés.',
+                'Preview all pages, including filtered appointments. Customer records, blocked times and external events are preserved.') ?></p>
+            <a href="<?= e(site_url('data_maintenance')) ?>#customer-archive"><?= $t('Exporter une sauvegarde','Export a backup') ?></a>
+        </div>
+        <button id="rdv-clear" type="button" class="btn btn-danger btn-lg" disabled><i class="fas fa-trash-can me-2" aria-hidden="true"></i><?= $t('Vider l’agenda','Clear calendar') ?></button>
+    </aside>
+    <?php endif; ?>
     <div id="rdv-results"></div>
     <nav id="rdv-pages" hidden aria-label="Pagination">
         <button id="rdv-prev" type="button" class="btn btn-outline-primary"><?= $t('Précédent','Previous') ?></button>
@@ -37,14 +48,6 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
         <button id="rdv-next" type="button" class="btn btn-outline-primary"><?= $t('Suivant','Next') ?></button>
     </nav>
     <?php if ($bulk): ?>
-    <aside id="rdv-danger" hidden>
-        <div><h2><i class="fas fa-triangle-exclamation me-2" aria-hidden="true"></i><?= $t('Zone de danger','Danger zone') ?></h2>
-            <p><?= $t('Tous les rendez-vous EA du prestataire, y compris ceux masqués par les filtres. Les fiches clients, indisponibilités et événements externes sont conservés.',
-                'All EA appointments for this provider, including filtered rows. Customer records, blocked times and external events are preserved.') ?></p>
-            <a href="<?= e(site_url('data_maintenance')) ?>#customer-archive"><?= $t('Exporter une sauvegarde','Export a backup') ?></a>
-        </div>
-        <button id="rdv-clear" type="button" class="btn btn-danger btn-lg" disabled><i class="fas fa-trash-can me-2" aria-hidden="true"></i><?= $t('Vider l’agenda','Clear calendar') ?></button>
-    </aside>
     <dialog id="rdv-review" aria-labelledby="rdv-review-title" aria-describedby="rdv-warning">
         <h2 id="rdv-review-title"><?= $t('Vider cet agenda ?','Clear this calendar?') ?></h2>
         <p id="rdv-owner"></p>

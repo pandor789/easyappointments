@@ -101,6 +101,10 @@
                         <i class="fas fa-user me-2"></i>
                         <?= lang('account') ?>
                     </a>
+                    <a class="dropdown-item" href="<?= site_url('credits') ?>">
+                        <i class="fas fa-award me-2" aria-hidden="true"></i>
+                        <?= config('language') === 'french' ? 'Crédits' : 'Credits' ?>
+                    </a>
                     <a class="dropdown-item" href="<?= site_url('about') ?>">
                         <i class="fas fa-info-circle me-2"></i>
                         <?= lang('about') ?>

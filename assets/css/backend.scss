@@ -665,6 +665,20 @@ body .modal.full-screen .modal-push {
         padding: .42rem 0 !important; margin-bottom: .45rem !important;
         align-items: center; justify-content: space-between;
         #calendar-filter { width: min(27%, 360px); }
+        .rdv-switch { width: auto; padding-inline: 0; margin-right: auto; }
+        #rdv-open { display: inline-flex; align-items: center; justify-content: center; padding: .56rem .95rem; margin:0;
+            color:#fff; font-weight:600; background:#1259c8; border:1px solid #1259c8; line-height:1.35; border-radius:.65rem; }
+        #rdv-open:hover, #rdv-open:focus-visible { background:#093e94; }
+        @media (max-width: 1099px) {
+            #calendar-filter { flex:1 1 36%; max-width: 55%; }
+            .rdv-switch { padding-right:.8rem; }
+            #calendar-actions { flex: 1 1 100%; max-width: 100% !important; justify-content: center; margin-top:.45rem; }
+        }
+        @media (max-width: 575px) {
+            #calendar-filter, .rdv-switch { flex: 0 0 100%; max-width: 100%; }
+            .rdv-switch { padding: .4rem .8rem 0; }
+            #rdv-open { width:100%; min-height:44px; }
+        }
         .form-select { margin-bottom: 0 !important; padding-block: .42rem; }
         #calendar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; width: auto; }
         #calendar-actions [hidden] { display: none !important; }
@@ -764,11 +778,11 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
     .rdv-actions { gap: .4rem; }
     .rdv-actions .btn { font-size:.9rem; padding:.52rem .88rem; }
     #rdv-pages { justify-content: center; margin: 1rem 0; }
-    #rdv-danger { margin-top: 2.2rem; background:#fff8f8; border:1px solid #f1c8cc; border-radius:1rem; padding:1.35rem; gap: 1rem 2rem; }
+    #rdv-danger { margin: .8rem 0 1.15rem; background:#fff8f8; border:1px solid #f1c8cc; border-radius:1rem; padding:1rem 1.15rem; gap: .75rem 1.6rem; }
     #rdv-danger div { flex: 1 1 420px; }
     #rdv-danger h2 { font-size:1.1rem; font-weight:650; color:#a51d35; }
-    #rdv-danger p { margin-bottom:.3rem; line-height:1.5; }
-    #rdv-danger a { color:#234f96; }
+    #rdv-danger p { margin-bottom:.18rem; line-height:1.45; font-size:.9rem; }
+    #rdv-danger a { color:#234f96; font-size:.9rem; }
     .btn-danger { background:#b11c35; border-color:#b11c35; border-radius: .8rem; }
     .btn-danger:hover { background:#94152a; }
     #rdv-clear { padding: .95rem 1.45rem; font-size:1.05rem; font-weight:600; }

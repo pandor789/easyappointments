@@ -1412,6 +1412,13 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($plan['batch'] === 100 && $plan['future'] === 2 && $plan['prior'] === 103 &&
             $this->appointments_model->find($futureId) && $this->appointments_model->find($pastId),
             'Calendar reset preview failed or mutated data.');
+        $blockedCustomers = $post('data_maintenance/preview',['kind'=>'customers','provider_id'=>0])['plan'];
+        $counts = array_column($blockedCustomers['providers'],'count','id');
+        $this->verify($blockedCustomers['reason']==='appointments_remaining' && $blockedCustomers['phrase']===null &&
+            $blockedCustomers['batch']===0 && $blockedCustomers['appointments']===106 && $counts[$pid]===105 &&
+            $counts[$otherProvider]===1 && $blockedCustomers['blocked']===count($this->customers_model->get()),
+            'Customer gate confused booking and customer counts or offered a blocked confirmation.');
+        $this->passed('Customer erasure preview shows 105 + 1 bookings under the correct providers with confirmation suppressed');
         $invalid = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>'']);
         $this->db->update('appointments',['notes'=>'changed beyond batch one'],['id'=>$lastId]);
         $stale = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>$plan['phrase']]);
@@ -1450,7 +1457,7 @@ class Baikal_acceptance extends EA_Controller
         $this->passed('All provider bookings: scoped detail, edit, pagination, missing email, disabled mail, stale last row, replay and two batches');
         $this->sync();
         $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
-        $this->verify($purge['reason'] === 'notifications_remaining', 'Customer erasure not blocked by unsent cancellation.');
+        $this->verify($purge['reason'] === 'notifications_remaining' && $purge['phrase']===null && $purge['notifications']>=2, 'Customer erasure not blocked by unsent cancellation.');
         Appointment_notification_outbox::process($t + 3600);
         Appointment_notification_outbox::process($t + 3630);
         Appointment_notification_outbox::process($t + 3661);

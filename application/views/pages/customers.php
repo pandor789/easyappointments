@@ -4,10 +4,16 @@
 
 <div class="container backend-page py-3" id="customers-page">
     <?php if (session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTINGS) && can('delete', PRIV_CUSTOMERS) && can('delete', PRIV_APPOINTMENTS)): ?>
-    <div class="d-flex justify-content-end gap-2 mb-3 flex-wrap"><a class="btn btn-outline-primary" id="archive-customers" href="<?= site_url('data_maintenance') ?>#customer-archive">
+    <div class="d-flex justify-content-end gap-2 mb-3 flex-wrap">
+        <?php if (can('view', PRIV_APPOINTMENTS)): ?>
+        <a class="btn btn-primary" id="customers-appointments" href="<?= e(site_url('calendar?view=list')) ?>">
+            <i class="fas fa-list-ul me-2" aria-hidden="true"></i><?= config('language') === 'french' ? 'Liste des rendez-vous' : 'Appointment list' ?>
+        </a>
+        <?php endif; ?>
+        <a class="btn btn-outline-primary" id="archive-customers" href="<?= site_url('data_maintenance') ?>#customer-archive">
                 <i class="fas fa-file-export me-2" aria-hidden="true"></i><?= config('language') === 'french' ? 'Exporter / restaurer' : 'Export / restore' ?>
             </a>
-        <a class="btn btn-outline-secondary" href="<?= site_url('data_maintenance') ?>#erase-customers"><?= config('language') === 'french' ? 'Effacement groupé' : 'Bulk erasure' ?></a>
+        <a class="btn btn-outline-secondary" href="<?= site_url('data_maintenance') ?>#erase-customers"><?= config('language') === 'french' ? 'Effacer les fiches clients' : 'Erase customer records' ?></a>
     </div>
     <?php endif; ?>
     <div class="row" id="customers">
