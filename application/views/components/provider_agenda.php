@@ -53,8 +53,8 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
             <div><strong id="rdv-future"></strong><?= $t('À venir','Upcoming') ?></div>
             <div><strong id="rdv-kept"></strong><?= $t('Protégés','Protected') ?></div>
         </div>
-        <p id="rdv-warning"><?= $t('Cette action irréversible concerne toutes les pages. Seuls les rendez-vous à venir déclenchent un e-mail d’annulation. Leurs copies Baïkal vérifiées seront retirées lors de la synchronisation.',
-            'This irreversible action affects all pages. Only future appointments trigger cancellation emails. Verified Baikal copies are removed during synchronization.') ?></p>
+        <p id="rdv-warning"><?= $t('Cette action irréversible couvre toutes les pages, même les rendez-vous masqués par les filtres. La synchronisation retirera les copies Baïkal vérifiées des rendez-vous supprimés, passés comme futurs. Seuls les rendez-vous à venir déclenchent un e-mail d’annulation.',
+            'This irreversible action affects all pages, including filtered appointments. Sync will remove verified Baikal copies of deleted bookings, past and future. Only future appointments trigger cancellation emails.') ?></p>
         <p id="rdv-mail"></p>
         <div id="rdv-check">
             <label for="rdv-confirm"><?= $t('Pour confirmer, saisissez','To confirm, type') ?> <strong id="rdv-phrase"></strong></label>

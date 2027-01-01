@@ -1366,6 +1366,26 @@ class Baikal_acceptance extends EA_Controller
         unset($fixture['id']);
         $fixture['id_caldav_calendar'] = null;
         $fixture['owavi_local_restore'] = 1;
+        // A second real provider shares the same customer. Never scope on customer alone.
+        $other = $this->db->get_where('users',['id'=>$pid])->row_array();
+        unset($other['id']);
+        $this->db->insert('users',array_replace($other,['first_name'=>'Second','email'=>'second-provider@example.org']));
+        $otherProvider = (int) $this->db->insert_id();
+        $this->db->insert('user_settings',['id_users'=>$otherProvider,'username'=>'second_provider_ci']);
+        $this->db->insert('appointments',array_replace($fixture,[
+            'hash'=>'other0000001','id_users_provider'=>$otherProvider,
+            'start_datetime'=>$this->day(30,'09:00:00'),'end_datetime'=>$this->day(30,'09:30:00'),
+        ]));
+        $otherKey = ['id'=>(int) $this->db->insert_id()];
+        $otherBefore = $this->db->get_where('appointments',$otherKey)->row_array();
+        $otherList = $post('calendar/provider_agenda',['provider_id'=>$otherProvider]);
+        $this->verify($otherList['counts']['all']===1 && (int)$otherList['rows'][0]['id']===$otherKey['id'],
+            'Second agenda did not return its own appointment.');
+        foreach (['detail','edit'] as $action) {
+            $wrongAgenda=($this->guardedPost)('calendar/provider_agenda',$identity+[
+                'action'=>$action,'appointment_id'=>$otherKey['id']]);
+            $this->verify($wrongAgenda->getStatusCode()===422,'Cross-provider appointment returned.');
+        }
         for ($i=0;$i<102;++$i) {
             $fixture['hash'] = sprintf('lab%09d',$i);
             $fixture['start_datetime']=$this->day(-10-$i,'11:00:00');
@@ -1373,10 +1393,23 @@ class Baikal_acceptance extends EA_Controller
             $this->db->insert('appointments',$fixture);
         }
         $lastId = (int) $this->db->insert_id();
+        // One future appointment in each batch, with different recipients and DAV states.
+        $second = $this->db->get_where('users',['id'=>$customer['id']])->row_array();
+        unset($second['id']);
+        $second['email']='second-customer@example.org';
+        $this->db->insert('users',$second);
+        $secondCustomer=(int)$this->db->insert_id();
+        $this->db->insert('appointments',array_replace($fixture,[
+            'hash'=>'second000001','id_users_customer'=>$secondCustomer,
+            'start_datetime'=>$this->day(31,'10:00:00'),'end_datetime'=>$this->day(31,'10:30:00'),
+        ]));
+        $secondId=(int)$this->db->insert_id();
+        $secondCount=fn()=>count(array_filter($messages(),fn($m)=>in_array($second['email'],array_column($m['To']??[],'Address'),true)));
+        $this->verify($secondCount()===0,'Second mailbox is not empty.');
         $this->verify(count($post('calendar/provider_agenda',$identity+['period'=>'past','page'=>2])['rows']) === 25,
             'Agenda pagination failed.');
         $plan = $previewCalendar();
-        $this->verify($plan['batch'] === 100 && $plan['future'] >= 1 && $plan['prior'] >= 103 &&
+        $this->verify($plan['batch'] === 100 && $plan['future'] === 2 && $plan['prior'] === 103 &&
             $this->appointments_model->find($futureId) && $this->appointments_model->find($pastId),
             'Calendar reset preview failed or mutated data.');
         $invalid = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>'']);
@@ -1393,13 +1426,22 @@ class Baikal_acceptance extends EA_Controller
             $this->verify($exit===0,'Provider agenda browser journey failed.');
         } else {
             $result=$executeCalendar($plan);
-            $this->verify($result['processed']===100 && $result['plan']['batch']>=4 && $result['queued']===$plan['future'],
+            $this->verify($result['processed']===100 && $result['plan']['batch']===5 && $result['queued']===1 &&
+                $result['plan']['future']===1 && !$job($secondId),
                 'First chunk did not stop safely or lost a notification.');
             $replay = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>$plan['phrase']]);
             $this->verify($replay->getStatusCode()>=400 && $this->appointments_model->find($lastId),'Repeated first batch processed another appointment.');
             $rest=$executeCalendar($result['plan']);
-            $this->verify(!$rest['plan']['batch'] && !$rest['queued'],'Unexpected continuation after last batch.');
+            $this->verify(!$rest['plan']['batch'] && $rest['queued']===1,'Last batch lost its notification or did not finish.');
         }
+        $this->verify($this->db->get_where('appointments',$otherKey)->row_array()===$otherBefore &&
+            !$job($otherKey['id']) && !$this->appointments_model->get(['id'=>$secondId]) &&
+            $job($secondId)['kind']==='delete','Second provider changed or last customer missed.');
+        $this->passed('Second provider preserved byte-for-byte, no notification, no cross-provider detail or edit');
+        // Remove only the test control so the next scenario can exercise the customer-erasure guard.
+        $this->db->delete('appointments',$otherKey);
+        $this->db->delete('user_settings',['id_users'=>$otherProvider]);
+        $this->db->delete('users',['id'=>$otherProvider]);
         $this->verify(!$this->appointments_model->get(['id'=>$lastId]) &&
             !$this->appointments_model->get(['id' => $futureId]) && !$this->appointments_model->get(['id' => $pastId]) &&
             $job($futureId)['kind'] === 'delete' && !$job($pastId) &&
@@ -1412,9 +1454,10 @@ class Baikal_acceptance extends EA_Controller
         Appointment_notification_outbox::process($t + 3600);
         Appointment_notification_outbox::process($t + 3630);
         Appointment_notification_outbox::process($t + 3661);
-        $this->verify($job($futureId)['state']==='sent' && $customerCount()===$mailBeforeClear+$plan['future'],
+        $this->verify($job($futureId)['state']==='sent' && $job($secondId)['state']==='sent' &&
+            $customerCount()===$mailBeforeClear+1 && $secondCount()===1,
             'Bulk cancellation must send exactly one customer email per future booking and none for the past.');
-        $this->passed('Bulk cancellation via Mailpit: only future customers notified, once after verified synchronization');
+        $this->passed('Bulk cancellation via Mailpit: 105 bookings, 103 past, 2 future, one message per customer across two batches');
         setting(['disable_booking' => '1']);
         $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
         $this->verify(!$purge['reason'] && $purge['batch'] > 0, 'Customer erasure not ready after settled notifications: ' . json_encode($purge));
