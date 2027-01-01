@@ -181,6 +181,8 @@ class Baikal_acceptance extends EA_Controller
         };
         $anonymous = $web->get('caldav_settings/status', ['query' => ['provider_id' => $this->provider['id']]]);
         $this->verify($anonymous->getStatusCode() === 403, 'Anonymous administrator settings access was allowed.');
+        $this->verify($web->get('outlook_settings/status', ['query' => ['provider_id' => $this->provider['id']]])->getStatusCode() === 403,
+            'Anonymous Outlook settings access was allowed.');
         $web->get('login');
         $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
         $this->webPost = $request;
@@ -189,6 +191,12 @@ class Baikal_acceptance extends EA_Controller
         $html = (string) $response->getBody();
         $this->verify($response->getStatusCode() === 200 && str_contains($html, 'baikal-integration') &&
             !str_contains($html, 'easyappointments.org/premium'), 'Integration overview is not rendered correctly.');
+        $this->verify(str_contains($html, 'outlook-integration'), 'Outlook integration card missing.');
+        $response = $web->get('outlook_settings');
+        $this->verify($response->getStatusCode() === 200 && str_contains((string) $response->getBody(), 'outlook-ics-url'),
+            'Outlook settings page missing or inaccessible.');
+        $this->verify($web->get('outlook_settings/connect')->getStatusCode() === 405, 'Outlook connect accepted unsafe GET.');
+        $this->verify($web->get('outlook_settings/refresh')->getStatusCode() === 405, 'Outlook refresh accepted unsafe GET.');
         $response = $web->get('caldav_settings');
         $html = (string) $response->getBody();
         $this->verify($response->getStatusCode() === 200 && str_contains($html, 'baikal-provider') &&
@@ -329,6 +337,147 @@ class Baikal_acceptance extends EA_Controller
 
     }
 
+    /** Real DB + DAV: Outlook data is a separate busy snapshot, never a DAV object. */
+    private function calendarScope(array $service, array $customer): void
+    {
+        $provider = $this->provider;
+        $pid = (int) $provider['id'];
+        $block = [
+            'id_users_provider' => $pid,
+            'start_datetime' => $this->day(1, '10:00:00'),
+            'end_datetime' => $this->day(1, '11:00:00'), 'notes' => 'Internal restriction',
+        ];
+        $id = $this->unavailabilities_model->save($block);
+        $local = $this->unavailabilities_model->find($id);
+        $this->synchronization->sync_unavailability_saved($local, $provider);
+        $this->sync();
+        $this->verify($this->events() === [] && !Caldav_journal::row($provider, $id),
+            'Internal unavailability exported or queued.');
+        $local['end_datetime'] = $this->day(1, '11:30:00');
+        $this->unavailabilities_model->save($local);
+        $this->sync();
+        $this->verify($this->events() === [], 'Edited internal restriction exported.');
+        $this->unavailabilities_model->delete($id);
+        $this->synchronization->sync_unavailability_deleted($local, $provider);
+        $this->sync();
+        $this->verify($this->events() === [], 'Deleting local restriction wrote to Baikal.');
+        $this->passed('Internal unavailability create/edit/delete stays local through model hooks and full sync');
+
+        // Recreate a historical ~ynh5 owned block and pending unknown tombstone,
+        // then execute the additive migration on the real fixture DB.
+        $id = $this->unavailabilities_model->save($block);
+        $uid = 'ea-' . md5((string) $id);
+        $href = $uid . '.ics';
+        $this->put($href, $this->calendar($uid, $block['start_datetime'], $block['end_datetime']));
+        $etag = $this->remote->get($href)->getHeaderLine('ETag');
+        $this->db->update('appointments', ['id_caldav_calendar' => $uid], ['id' => $id]);
+        $row = $this->unavailabilities_model->find($id);
+        $this->verify($this->db->insert('caldav_journal', [
+            'provider_id' => $pid, 'source_key' => Caldav_journal::source($provider['settings']),
+            'appointment_id' => $id, 'uid' => $uid, 'local_hash' => Caldav_journal::localHash($row),
+            'ownership' => 'owned', 'state' => 'clean', 'remote_etag' => $etag, 'updated_at' => gmdate('Y-m-d H:i:s'),
+        ]), 'Could not seed historical mirror.');
+        $unknownUid = 'unknown-old-delete';
+        $this->put('unknown-old-delete.ics', $this->calendar($unknownUid, $this->day(1, '13:00:00'), $this->day(1, '14:00:00')));
+        $unknownTag = $this->remote->get('unknown-old-delete.ics')->getHeaderLine('ETag');
+        $this->verify($this->db->insert('caldav_journal', [
+            'provider_id' => $pid, 'source_key' => Caldav_journal::source($provider['settings']),
+            'appointment_id' => 999999, 'uid' => $unknownUid, 'ownership' => 'owned',
+            'state' => 'pending', 'action' => 'delete', 'remote_etag' => $unknownTag, 'updated_at' => gmdate('Y-m-d H:i:s'),
+        ]), 'Could not seed historical tombstone.');
+        $this->load->library('migration');
+        require_once APPPATH . 'migrations/073_outlook_sources_and_export_scope.php';
+        (new Migration_Outlook_sources_and_export_scope())->up();
+        $this->sync();
+        $held = Caldav_journal::row($provider, $id);
+        $this->verify($held['record_kind'] === 'internal' && $held['state'] === 'held' &&
+            empty($this->unavailabilities_model->find($id)['id_caldav_calendar']) &&
+            Caldav_journal::row($provider, 999999)['state'] === 'held' &&
+            $this->remote->get($href)->getHeaderLine('ETag') === $etag &&
+            $this->remote->get('unknown-old-delete.ics')->getHeaderLine('ETag') === $unknownTag,
+            'Migration altered a historical DAV resource or lost provenance.');
+        $this->checkBusy($uid, $block['start_datetime'], $block['end_datetime']);
+        $this->remove($href); // External client removes its copy in disposable fixture only.
+        $this->remove('unknown-old-delete.ics');
+        $this->sync();
+        $this->verify($this->unavailabilities_model->find($id)['start_datetime'] === $block['start_datetime'],
+            'Remote removal deleted an internal restriction.');
+        $this->unavailabilities_model->delete($id);
+        $this->sync();
+        $this->verify($this->events() === [], 'Historical cleanup re-exported local data.');
+        $this->passed('Historical owned mirror and unknown delete held; no DAV write, local restriction preserved');
+
+        $url = 'https://outlook.office365.com/owa/calendar/disposable-secret/calendar.ics';
+        $busyStart = $this->day(3, '10:00:00');
+        $busyEnd = $this->day(3, '11:00:00');
+        $feed = $this->calendar('outlook-ci', $busyStart, $busyEnd);
+        $reader = fn($link, $from, $to, $zone) => Ics_busy_source::parse($feed, $from, $to, $zone);
+        Outlook_calendar_store::connect($provider, $url, $reader);
+        $status = Outlook_calendar_store::status($provider);
+        $stored = $this->db->get_where('outlook_sources', ['provider_id' => $pid])->row_array();
+        $this->verify($status['fresh'] && $status['interval_count'] === 1 &&
+            !str_contains(json_encode($stored), 'disposable-secret') &&
+            !str_contains(json_encode($status), 'disposable-secret'), 'ICS link was not encrypted or snapshot not ready.');
+        $this->verify(Outlook_calendar_store::blocksBooking($provider, ['start_datetime' => $busyStart, 'end_datetime' => $busyEnd]),
+            'Final booking check ignores Outlook.');
+        $this->load->library('availability');
+        $plan = array_fill_keys(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],
+            ['start' => '08:00', 'end' => '18:00', 'breaks' => []]);
+        $provider['settings']['working_plan'] = json_encode($plan, JSON_THROW_ON_ERROR);
+        $date = $this->today->modify('+3 days')->format('Y-m-d');
+        foreach ([1, 2] as $attendants) {
+            $testService = $service;
+            $testService['attendants_number'] = $attendants;
+            $hours = $this->availability->get_available_hours($date, $testService, $provider);
+            $this->verify(!in_array('10:00', $hours, true) && in_array('15:00', $hours, true),
+                'Public availability ignores Outlook or unnecessarily closes free slots.');
+        }
+        $rejected = false;
+        try {
+            $this->appointments_model->save([
+                'id_users_provider' => $pid, 'id_users_customer' => $customer['id'], 'id_services' => $service['id'],
+                'start_datetime' => $busyStart, 'end_datetime' => $busyEnd,
+            ]);
+        } catch (RuntimeException $e) {
+            $rejected = str_contains($e->getMessage(), 'Outlook');
+        }
+        $this->verify($rejected && $this->appointments_model->get() === [],
+            'Model/API bypass could commit an overlapping customer appointment.');
+        $this->sync();
+        $this->verify($this->events() === [] && $this->unavailabilities_model->get() === [],
+            'Outlook occupancy became an appointment, unavailability copy, or Baikal event.');
+        $this->passed('ICS snapshot encrypted link; availability and model guard block busy intervals without DAV exports');
+
+        $failed = Outlook_calendar_store::refresh($provider, true, fn() => throw new RuntimeException('fixture outage'));
+        $after = $this->db->get_where('outlook_sources', ['provider_id' => $pid])->row_array();
+        $this->verify(!$failed && $after['intervals'] === $stored['intervals'] &&
+            $after['last_success'] === $stored['last_success'] && $after['last_error'] === 'refresh_failed',
+            'Failed refresh removed the last known good snapshot.');
+        $this->db->update('outlook_sources', ['last_success' => gmdate('Y-m-d H:i:s', time() - 1500)], ['provider_id' => $pid]);
+        $this->verify($this->availability->get_available_hours($date, $service, $provider) === [] &&
+            Outlook_calendar_store::blocksBooking($provider, ['start_datetime' => $this->day(3, '15:00:00'),
+                'end_datetime' => $this->day(3, '15:30:00')]), 'Stale Outlook is treated as free.');
+        $empty = fn($link, $from, $to, $zone) => Ics_busy_source::parse(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//CI//EN\r\nEND:VCALENDAR\r\n", $from, $to, $zone);
+        $this->verify(Outlook_calendar_store::refresh($provider, true, $empty) &&
+            Outlook_calendar_store::status($provider)['interval_count'] === 0 &&
+            in_array('10:00', $this->availability->get_available_hours($date, $service, $provider), true),
+            'Verified empty source did not safely release Outlook-only occupancy.');
+        // An older request must never overwrite a newly connected source.
+        $previousAttempt = function (...$args) use ($provider, $url, $reader, $empty) {
+            Outlook_calendar_store::connect($provider, $url, $reader);
+            return $empty(...$args);
+        };
+        $this->verify(!Outlook_calendar_store::refresh($provider, true, $previousAttempt) &&
+            Outlook_calendar_store::status($provider)['interval_count'] === 1,
+            'Obsolete refresh overwrote replacement source.');
+        Outlook_calendar_store::disconnect($provider);
+        $this->verify(!Outlook_calendar_store::status($provider)['enabled'] && $this->events() === [] &&
+            in_array('10:00', $this->availability->get_available_hours($date, $service, $provider), true),
+            'Disconnect affected remote calendars or did not release this source.');
+        $this->passed('Failed refresh, stale coverage, empty snapshot, generation race and disconnect validated');
+    }
+
     private function exercise(): void
     {
         $this->today = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
@@ -355,6 +504,8 @@ class Baikal_acceptance extends EA_Controller
         // Refresh the provider in the CLI acceptance process after HTTP disconnect/reconnect.
         $this->provider = $this->providers_model->find($this->provider['id']);
         $this->verify($this->events() === [], 'Connection setup modified the empty remote calendar.');
+
+        $this->calendarScope($service, $customer);
 
         // EA -> Baikal: cron reconciles a local record without an external UID.
         $id = $this->appointments_model->save([

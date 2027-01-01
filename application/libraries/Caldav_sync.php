@@ -136,36 +136,7 @@ class Caldav_sync
      */
     public function save_unavailability(array $unavailability, array $provider, ?string $expected_etag = null): ?string
     {
-        try {
-            if (str_contains((string) $unavailability['id_caldav_calendar'], '-RECURRENCE-')) {
-                return $unavailability['id_caldav_calendar'] ?? null; // Do not sync recurring unavailabilities
-            }
-
-            $ics_file = $this->get_unavailability_ics_file($unavailability, $provider);
-
-            $client = $this->get_http_client_for_provider($provider);
-
-            $caldav_event_id =
-                $unavailability['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($unavailability['id']);
-            Caldav_journal::assertOwned($provider, $caldav_event_id, (int) $unavailability['id']);
-
-            $this->put_event(
-                $client,
-                $provider['settings']['caldav_url'],
-                $caldav_event_id,
-                $ics_file,
-                !empty($unavailability['id_caldav_calendar']),
-                new DateTimeZone($provider['timezone']),
-                $expected_etag,
-            );
-
-            return $caldav_event_id;
-        } catch (GuzzleException $e) {
-            $this->handle_guzzle_exception($e, 'Failed to save CalDAV unavailability event');
-
-            // Propagate so the controller can report the failure to the user.
-            throw $e;
-        }
+        throw new RuntimeException('Internal booking restrictions must not be exported to CalDAV.');
     }
 
     /**

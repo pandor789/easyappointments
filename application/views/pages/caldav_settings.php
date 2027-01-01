@@ -9,7 +9,7 @@
             <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center border-bottom pb-3 mb-4">
                 <div>
                     <h4 class="mb-1">Baïkal / CalDAV</h4>
-                    <p class="text-muted mb-0"><?= $t('Synchronisez vos rendez-vous et vos indisponibilités.', 'Synchronize your appointments and busy times.') ?></p>
+                    <p class="text-muted mb-0"><?= $t('Synchronisez les rendez-vous clients ; les indisponibilités internes restent locales.', 'Sync customer appointments; internal restrictions stay local.') ?></p>
                 </div>
                 <a href="<?= site_url('integrations') ?>" class="btn btn-outline-secondary">
                     <i class="fas fa-chevron-left me-2"></i><?= lang('back') ?>
@@ -49,6 +49,11 @@
                                 <div class="text-muted small"><?= $t('Conflits', 'Conflicts') ?></div>
                                 <strong id="baikal-conflicts">—</strong>
                             </div>
+                        </div>
+                        <div id="baikal-held-warning" class="alert alert-warning mt-3 mb-0" hidden>
+                            <?= $t('Anciennes correspondances mises de côté, sans modification de Baïkal :', 'Historical mappings held without modifying Baikal:') ?>
+                            <strong id="baikal-held">—</strong>.
+                            <?= $t('Un contrôle manuel est nécessaire avant tout nettoyage.', 'Manual review is required before cleanup.') ?>
                         </div>
                         <div class="d-flex flex-wrap gap-2 mt-3">
                             <button id="baikal-test" type="button" class="btn btn-outline-primary" disabled>

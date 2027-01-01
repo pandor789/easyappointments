@@ -93,7 +93,7 @@ class Caldav_settings extends EA_Controller
             $provider = $this->provider();
             $settings = $provider['settings'];
             $enabled = filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN);
-            $counts = ['pending' => 0, 'conflict' => 0];
+            $counts = ['pending' => 0, 'conflict' => 0, 'held' => 0];
             $last_success = null;
             if ($enabled) {
                 foreach (Caldav_journal::entries($provider) as $entry) {
@@ -111,7 +111,7 @@ class Caldav_settings extends EA_Controller
                 'google_enabled' => filter_var($settings['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 'url' => $enabled ? (string) $settings['caldav_url'] : '',
                 'username' => $enabled ? (string) $settings['caldav_username'] : '',
-                'pending' => $counts['pending'], 'conflicts' => $counts['conflict'],
+                'pending' => $counts['pending'], 'conflicts' => $counts['conflict'], 'held' => $counts['held'],
                 'last_success' => $last_success]);
         } catch (Throwable $e) {
             json_exception($e);

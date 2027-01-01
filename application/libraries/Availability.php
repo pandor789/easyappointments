@@ -110,6 +110,10 @@ class Availability
         array $provider,
         ?int $exclude_appointment_id = null,
     ): array {
+        $outlook = Outlook_calendar_store::dayIntervals($provider, $date);
+        if ($outlook === null) {
+            return []; // No verified Outlook coverage for these slots.
+        }
         $unavailability_events = $this->CI->unavailabilities_model->get([
             'is_unavailability' => true,
             'DATE(start_datetime) <=' => $date,
@@ -144,7 +148,7 @@ class Availability
         $blocked_periods = $this->CI->blocked_periods_model->get_for_period($date, $date);
 
         $periods = $this->remove_breaks($date, $periods, $date_working_plan['breaks']);
-        $periods = $this->remove_unavailability_events($periods, array_merge($unavailability_events, Caldav_journal::busyIntervals($provider)));
+        $periods = $this->remove_unavailability_events($periods, array_merge($unavailability_events, Caldav_journal::busyIntervals($provider), $outlook));
         $periods = $this->remove_unavailability_events($periods, $blocked_periods);
 
         $hours = [];
@@ -343,6 +347,10 @@ class Availability
      */
     public function get_available_periods(string $date, array $provider, ?int $exclude_appointment_id = null): array
     {
+        $outlook = Outlook_calendar_store::dayIntervals($provider, $date);
+        if ($outlook === null) {
+            return [];
+        }
         // Get the service, provider's working plan and provider appointments.
         $working_plan = json_decode($provider['settings']['working_plan'], true);
 
@@ -376,6 +384,7 @@ class Availability
                 $this->CI->unavailabilities_model->get($where),
                 $this->CI->blocked_periods_model->get_for_period($date, $date),
                 Caldav_journal::busyIntervals($provider),
+                $outlook,
             ),
         );
 

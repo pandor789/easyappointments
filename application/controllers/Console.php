@@ -156,6 +156,29 @@ class Console extends EA_Controller
         }
     }
 
+    /** Poll subscribed Outlook sources; never write to Outlook or Baikal. */
+    public function outlook_sync(): void
+    {
+        foreach ($this->providers_model->get() as $provider) {
+            try {
+                Outlook_calendar_store::refresh($provider);
+            } catch (Throwable $e) {
+                log_message('error', 'Outlook snapshot worker failed for provider ' . (int) $provider['id']);
+            }
+        }
+        response('Outlook poll completed. Inspect individual subscription status in Integrations.' . PHP_EOL);
+    }
+
+    /** Read-only audit of held old mappings. No remote request, no cleanup. */
+    public function caldav_held_inventory(string $provider_id): void
+    {
+        $provider = $this->providers_model->find((int) $provider_id);
+        $rows = array_map(fn($row) => array_intersect_key($row, array_flip([
+            'appointment_id', 'source_key', 'uid', 'record_kind', 'ownership', 'state', 'reason', 'remote_etag',
+        ])), Caldav_journal::heldRecords($provider));
+        response(json_encode($rows, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
+    }
+
     /** Execute the durable email worker frequently (e.g. every 15 seconds). */
     public function appointment_notifications(): void
     {
@@ -239,6 +262,8 @@ class Console extends EA_Controller
             '⇾ php index.php console install',
             '⇾ php index.php console backup',
             '⇾ php index.php console sync',
+            '⇾ php index.php console outlook_sync',
+            '⇾ php index.php console caldav_held_inventory <provider_id>',
             '⇾ php index.php console caldav_journal <provider_id>',
             '⇾ php index.php console caldav_resolve <provider_id> <appointment_id> <local|remote>',
             '⇾ php index.php console cleanup    (cleans sessions, logs, cache, and customer data)',

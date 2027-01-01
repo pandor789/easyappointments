@@ -6,6 +6,7 @@
  * No credentials or appointment descriptions are stored in the journal.
  */
 require_once APPPATH . 'libraries/Appointment_notification_outbox.php';
+require_once APPPATH . 'libraries/Outlook_calendar_store.php';
 
 class Caldav_journal
 {
@@ -116,6 +117,9 @@ class Caldav_journal
 
     private static function enqueue(array $local, array $settings, string $action, bool $explicit = false): void
     {
+        if (!empty($local['is_unavailability'])) {
+            return; // Local booking restrictions are never outbound CalDAV objects.
+        }
         $uid = self::uid($local);
         if (str_contains($uid, '-RECURRENCE-')) {
             return; // A projected occurrence has no independently writable DAV resource.
@@ -133,7 +137,7 @@ class Caldav_journal
         }
         $conflict = $conflict && !$explicit;
         self::write($key, [
-            'uid' => $prior['uid'] ?? $uid, 'ownership' => $ownership,
+            'uid' => $prior['uid'] ?? $uid, 'ownership' => $ownership, 'record_kind' => 'appointment',
             'state' => $conflict ? 'conflict' : 'pending',
             'action' => $action,
             'attempts' => 0, 'retry_at' => null,
@@ -171,6 +175,16 @@ class Caldav_journal
             }
             $result = $write();
             $after = $result ? self::local((int) $result) : ($id ? self::local($id) : null);
+
+            // Enforce Outlook for every new or moved customer appointment,
+            // including API/model callers that bypass the public booking UI.
+            if ($after && empty($after['is_unavailability']) &&
+                (!$before || $before['id_users_provider'] != $after['id_users_provider'] ||
+                    $before['start_datetime'] !== $after['start_datetime'] ||
+                    $before['end_datetime'] !== $after['end_datetime']) &&
+                Outlook_calendar_store::blocksRecord($after)) {
+                throw new RuntimeException('Outlook availability is occupied or not verified.');
+            }
 
             // When moving between providers, the old resource is deleted only
             // after the local provider change commits; the new source gets a fresh mapping.
@@ -217,6 +231,33 @@ class Caldav_journal
         self::enqueue($local, $provider['settings'], 'save');
     }
 
+    /** Unmapped local blocks are not imported events; historical provenance wins. */
+    public static function isInternalBlock(array $provider, array $local, ?array $current): bool
+    {
+        if (empty($local['is_unavailability'])) {
+            return false;
+        }
+        if ($current) {
+            return ($current['record_kind'] ?? '') === 'internal' || $current['ownership'] === 'owned';
+        }
+        if (!empty($local['id_caldav_calendar'])) {
+            return false;
+        }
+        $history = self::db()->get_where('caldav_journal', ['appointment_id' => (int) $local['id']])->result_array();
+        foreach ($history as $state) {
+            if (($state['record_kind'] ?? '') !== 'internal') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Read-only migration inventory; never infer ownership from title or time. */
+    public static function heldRecords(array $provider): array
+    {
+        return array_values(array_filter(self::entries($provider), fn($row) => $row['state'] === 'held'));
+    }
+
     public static function ack(array $provider, array $local, ?string $etag, ?string $ownership = null): void
     {
         if (!$etag) {
@@ -225,6 +266,7 @@ class Caldav_journal
         $prior = self::row($provider, (int) $local['id']);
         self::write(self::key((int) $provider['id'], self::source($provider['settings']), (int) $local['id']), [
             'ownership' => $ownership ?? $prior['ownership'] ?? 'legacy',
+            'record_kind' => empty($local['is_unavailability']) ? 'appointment' : 'projection',
             'remote_start' => null, 'remote_end' => null,
             'uid' => self::uid($local), 'local_hash' => self::localHash($local), 'remote_etag' => $etag,
             'state' => 'clean', 'action' => null, 'attempts' => 0, 'retry_at' => null, 'reason' => null,
@@ -390,6 +432,7 @@ class Caldav_journal
             if (!self::row($provider, (int) $local['id'])) {
                 self::write(self::key($providerId, self::source($provider['settings']), (int) $local['id']), [
                     'uid' => $local['id_caldav_calendar'], 'ownership' => 'legacy',
+                    'record_kind' => $local['is_unavailability'] ? 'projection' : 'appointment',
                     'state' => 'clean', 'action' => null, 'local_hash' => null, 'remote_etag' => null,
                 ]);
             }
@@ -488,6 +531,7 @@ class Caldav_journal
     {
         foreach (self::entries($provider) as $row) {
             if ($row['uid'] === $uid && $row['ownership'] === 'owned' &&
+                ($row['record_kind'] ?? '') === 'appointment' && $row['state'] !== 'held' &&
                 ($id === null || (int) $row['appointment_id'] === $id)) {
                 return;
             }
@@ -520,6 +564,9 @@ class Caldav_journal
 
     public static function blocksBooking(array $provider, array $local): bool
     {
+        if (Outlook_calendar_store::blocksBooking($provider, $local)) {
+            return true;
+        }
         if (empty($provider['settings']['caldav_sync'])) {
             return false;
         }
@@ -546,6 +593,7 @@ class Caldav_journal
             if (!$state || $state['state'] !== 'conflict') {
                 throw new RuntimeException('No unresolved conflict for this source and record.');
             }
+            self::assertOwned($provider, $state['uid'], $id);
             $remote = $CI->caldav_sync->get_event_revision($provider, $state['uid']);
             $local = self::local($id);
             if ($local && (int) $local['id_users_provider'] !== (int) $provider['id']) {
@@ -588,6 +636,8 @@ class Caldav_journal
                 throw new RuntimeException('Cancel or edit the local record explicitly before resolving this conflict.');
             }
             if (!$local['is_unavailability'] && (self::remoteOverlap($provider, $event, $state['uid']) ||
+                (($local['start_datetime'] !== $event['start_datetime'] || $local['end_datetime'] !== $event['end_datetime']) &&
+                    Outlook_calendar_store::blocksBooking($provider, $event)) ||
                 $CI->appointments_model->has_provider_conflict(
                     (int) $provider['id'], $event['start_datetime'], $event['end_datetime'], $id,
                 ))) {
@@ -618,7 +668,8 @@ class Caldav_journal
     /** Recover safe same-record conflicts automatically, never by rewriting an external event. */
     public static function reconcileConflict(array $provider, array $local, array $state): bool
     {
-        if ($state['ownership'] !== 'owned' || !in_array($state['action'], ['save', 'replan'], true)) {
+        if ($state['ownership'] !== 'owned' || ($state['record_kind'] ?? '') !== 'appointment' ||
+            !in_array($state['action'], ['save', 'replan'], true)) {
             return false;
         }
         if ($state['reason'] === 'external_overlap') {
@@ -751,6 +802,10 @@ class Caldav_journal
     {
         $CI = get_instance();
         $local = self::local((int) $row['appointment_id']);
+        if (($row['record_kind'] ?? '') !== 'appointment' || ($local && !empty($local['is_unavailability']))) {
+            self::write(['id' => $row['id']], ['state' => 'held', 'retry_at' => null, 'reason' => 'non_appointment_export_blocked']);
+            return; // Final transport boundary: no remote request for this record.
+        }
         self::assertOwned($provider, $row['uid'], (int) $row['appointment_id']);
         $remote = $CI->caldav_sync->get_event_revision($provider, $row['uid']);
 
@@ -798,14 +853,10 @@ class Caldav_journal
             $local['id_caldav_calendar'] = null;
         }
 
-        $model = $local['is_unavailability'] ? $CI->unavailabilities_model : $CI->appointments_model;
-        if ($local['is_unavailability']) {
-            $uid = $CI->caldav_sync->save_unavailability($local, $provider, $row['remote_etag']);
-        } else {
-            $uid = $CI->caldav_sync->save_appointment($local,
-                $CI->services_model->find((int) $local['id_services']), $provider,
-                $CI->customers_model->find((int) $local['id_users_customer']), $row['remote_etag']);
-        }
+        $model = $CI->appointments_model;
+        $uid = $CI->caldav_sync->save_appointment($local,
+            $CI->services_model->find((int) $local['id_services']), $provider,
+            $CI->customers_model->find((int) $local['id_users_customer']), $row['remote_etag']);
         $writtenEtag = $CI->caldav_sync->last_write_etag();
         $desiredProjection = $CI->caldav_sync->last_write_projection();
         $revision = $CI->caldav_sync->get_event_revision($provider, $uid);

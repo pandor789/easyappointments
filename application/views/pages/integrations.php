@@ -21,13 +21,27 @@
                     <div class="flex-grow-1">
                         <h5 class="mb-2"><i class="fas fa-calendar-check me-2 text-primary"></i>Baïkal / CalDAV</h5>
                         <p class="mb-0 text-muted"><?= config('language') === 'french'
-                            ? 'Connectez votre calendrier, choisissez le calendrier à synchroniser et contrôlez les rendez-vous et les indisponibilités.'
-                            : 'Connect your calendar, choose the calendar to sync, and manage appointments and busy times.' ?></p>
+                            ? 'Synchronisez uniquement les rendez-vous clients. Les occupations externes bloquent les créneaux ; les indisponibilités internes restent locales.'
+                            : 'Sync customer appointments only. External busy times block slots; internal restrictions stay local.' ?></p>
                     </div>
                     <?php if (can('edit', PRIV_SYSTEM_SETTINGS) && can('edit', PRIV_USERS)): ?>
                         <a href="<?= site_url('caldav_settings') ?>" class="btn btn-primary flex-shrink-0">
                             <?= lang('configure') ?>
                         </a>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <div class="card border-primary mb-4" id="outlook-integration">
+                <div class="card-body d-flex flex-column flex-md-row align-items-md-center gap-3">
+                    <div class="flex-grow-1">
+                        <h5 class="mb-2"><i class="fas fa-calendar me-2 text-primary"></i>Microsoft Outlook / ICS</h5>
+                        <p class="mb-0 text-muted"><?= config('language') === 'french'
+                            ? 'Abonnement en lecture seule. Déduit les occupations de vos disponibilités, sans recopier les événements dans Baïkal.'
+                            : 'Read-only subscription. Excludes busy intervals from availability without copying events to Baikal.' ?></p>
+                    </div>
+                    <?php if (can('edit', PRIV_SYSTEM_SETTINGS) && can('edit', PRIV_USERS)): ?>
+                        <a href="<?= site_url('outlook_settings') ?>" class="btn btn-primary flex-shrink-0"><?= lang('configure') ?></a>
                     <?php endif; ?>
                 </div>
             </div>

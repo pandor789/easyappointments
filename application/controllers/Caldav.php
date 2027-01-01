@@ -273,6 +273,10 @@ class Caldav extends EA_Controller
                 }
 
                 $journal = Caldav_journal::row($provider, (int) $local_event['id']);
+                if (Caldav_journal::isInternalBlock($provider, $local_event, $journal) ||
+                    ($journal && $journal['state'] === 'held')) {
+                    continue; // Local restriction and historical held records never synchronize.
+                }
                 if ($journal && $journal['state'] === 'pending') {
                     continue; // Outbox owns this record until the retry succeeds.
                 }
@@ -377,6 +381,7 @@ class Caldav extends EA_Controller
                 if (
                     !$local_event['is_unavailability'] &&
                     (Caldav_journal::remoteOverlap($provider, $caldav_event, $local_event['id_caldav_calendar']) ||
+                        ($time_changed && Outlook_calendar_store::blocksBooking($provider, $caldav_event)) ||
                         ($time_changed && $CI->appointments_model->has_provider_conflict(
                             (int) $provider['id'],
                             $caldav_event['start_datetime'],

@@ -116,6 +116,8 @@ App.Pages.CaldavSettings = (function () {
         $('#baikal-current-url').text(current?.url || '');
         $('#baikal-pending').text(current ? current.pending : '—');
         $('#baikal-conflicts').text(current ? current.conflicts : '—');
+        $('#baikal-held').text(current ? current.held || 0 : '—');
+        $('#baikal-held-warning').prop('hidden', !(current?.held > 0));
         const date = current?.last_success ? new Date(current.last_success) : null;
         $('#baikal-last-success').text(date && !Number.isNaN(date.valueOf()) ? date.toLocaleString(fr ? 'fr-FR' : undefined) : '—');
         updateControls();
