@@ -113,11 +113,13 @@ class Caldav extends EA_Controller
             // Store the confirmed host only now, so that a failed attempt does not leave it allowed for good.
             $this->caldav_sync->persist_allowed_host();
 
-            if (empty($provider['settings']['caldav_sync'])) Caldav_journal::setRemoteCancellation($provider, false);
             $provider['settings']['caldav_sync'] = true;
             $provider['settings']['caldav_url'] = $caldav_url;
             $provider['settings']['caldav_username'] = $caldav_username;
             $provider['settings']['caldav_password'] = $caldav_password;
+            if (setting('owavi_remote_cancel_' . $provider['id']) === null) {
+                Caldav_journal::setRemoteCancellation($provider,true);
+            }
 
             $this->providers_model->save($provider);
 
@@ -658,7 +660,10 @@ class Caldav extends EA_Controller
                 if (filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                     Caldav_journal::detachProjections($provider);
                 }
-                Caldav_journal::setRemoteCancellation($provider, false);
+                // Remember the original source across disconnects. Never turn a user's explicit off into on.
+                if (setting('owavi_remote_cancel_' . $provider['id']) === null && Caldav_journal::remoteCancellationSince($provider)) {
+                    Caldav_journal::setRemoteCancellation($provider,true);
+                }
                 $provider['settings']['caldav_sync'] = false;
                 $provider['settings']['caldav_url'] = null;
                 $provider['settings']['caldav_username'] = null;
