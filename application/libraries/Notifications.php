@@ -105,18 +105,18 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'customer', null,
                         fn() => $this->CI->email_messages->send_appointment_saved(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $subject,
-                        $message,
-                        $customer_link,
-                        $customer['email'],
-                        $ics_stream,
-                        $customer['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $subject,
+                            $message,
+                            $customer_link,
+                            $customer['email'],
+                            $ics_stream,
+                            $customer['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to customer', $appointment['id'] ?? null);
@@ -138,20 +138,20 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'provider', (int)$provider['id'],
                         fn() => $this->CI->email_messages->send_appointment_saved(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $subject,
-                        $message,
-                        $provider_link,
-                        $provider['email'],
-                        // Baikal already has the provider's appointment: avoid
-                        // a second calendar invitation for that same provider.
-                        !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
-                        $provider['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $subject,
+                            $message,
+                            $provider_link,
+                            $provider['email'],
+                            // Baikal already has the provider's appointment: avoid
+                            // a second calendar invitation for that same provider.
+                            !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
+                            $provider['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to provider', $appointment['id'] ?? null);
@@ -174,18 +174,18 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'admin', (int)$admin['id'],
                         fn() => $this->CI->email_messages->send_appointment_saved(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $subject,
-                        $message,
-                        $provider_link,
-                        $admin['email'],
-                        !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
-                        $admin['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $subject,
+                            $message,
+                            $provider_link,
+                            $admin['email'],
+                            !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
+                            $admin['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to admin', $appointment['id'] ?? null);
@@ -212,18 +212,18 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'secretary', (int)$secretary['id'],
                         fn() => $this->CI->email_messages->send_appointment_saved(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $subject,
-                        $message,
-                        $provider_link,
-                        $secretary['email'],
-                        !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
-                        $secretary['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $subject,
+                            $message,
+                            $provider_link,
+                            $secretary['email'],
+                            !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
+                            $secretary['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to secretary', $appointment['id'] ?? null);
@@ -289,15 +289,15 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], 'delete', 'provider', (int)$provider['id'],
                         fn() => $this->CI->email_messages->send_appointment_deleted(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $provider['email'],
-                        $cancellation_reason,
-                        $provider['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $provider['email'],
+                            $cancellation_reason,
+                            $provider['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to provider', $appointment['id'] ?? null);
@@ -315,15 +315,15 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], 'delete', 'customer', null,
                         fn() => $this->CI->email_messages->send_appointment_deleted(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $customer['email'],
-                        $cancellation_reason,
-                        $customer['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $customer['email'],
+                            $cancellation_reason,
+                            $customer['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to customer', $appointment['id'] ?? null);
@@ -344,15 +344,15 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], 'delete', 'admin', (int)$admin['id'],
                         fn() => $this->CI->email_messages->send_appointment_deleted(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $admin['email'],
-                        $cancellation_reason,
-                        $admin['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $admin['email'],
+                            $cancellation_reason,
+                            $admin['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to admin', $appointment['id'] ?? null);
@@ -377,15 +377,15 @@ class Notifications
                 try {
                     Mail_attempt::deliver((int)$appointment['id'], 'delete', 'secretary', (int)$secretary['id'],
                         fn() => $this->CI->email_messages->send_appointment_deleted(
-                        $appointment,
-                        $provider,
-                        $service,
-                        $customer,
-                        $settings,
-                        $secretary['email'],
-                        $cancellation_reason,
-                        $secretary['timezone'],
-                    ));
+                            $appointment,
+                            $provider,
+                            $service,
+                            $customer,
+                            $settings,
+                            $secretary['email'],
+                            $cancellation_reason,
+                            $secretary['timezone'],
+                        ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to secretary', $appointment['id'] ?? null);
@@ -400,7 +400,6 @@ class Notifications
                     ') : ' .
                     get_class($e),
             );
-
         } finally {
             config(['language' => $current_language ?? 'english']);
             $this->CI->lang->load('translations');
@@ -414,6 +413,5 @@ class Notifications
             'error',
             'Notifications - Could not email ' . $message . ' (' . ($appointment_id ?? '-') . ') : ' . get_class($e),
         );
-
     }
 }

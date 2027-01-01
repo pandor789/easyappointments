@@ -182,6 +182,13 @@ class Console extends EA_Controller
     /** Execute the durable email worker frequently (e.g. every 15 seconds). */
     public function appointment_notifications(): void
     {
+        // A newly installed LAB uses a deliberately unreachable SMTP hostname.
+        // Leave the queue untouched until the administrator configures a relay.
+        $host = strtolower(trim((string)config('smtp_host'), " .\t\n\r"));
+        if (config('protocol') === 'smtp' && ($host === '' || str_ends_with($host, '.invalid'))) {
+            fwrite(STDERR, "SMTP relay not configured. Notification queue left untouched.\n");
+            exit(1);
+        }
         Appointment_notification_outbox::process();
         // Keep only recent technical metadata. Never delete or replay queue items here.
         $this->db->where('created_at <',gmdate('Y-m-d H:i:s', time()-30*86400))->delete('mail_attempts');

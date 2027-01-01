@@ -39,6 +39,7 @@ final class Mail_center extends EA_Controller
             default => '',
         };
         return ['host'=>$validHost ? $host : '—', 'port'=>$port, 'auth'=>$auth,
+            'clearAuth'=>$auth && $security==='' && !in_array(strtolower($host),['127.0.0.1','localhost','[::1]'],true),
             'security'=>['tls'=>'STARTTLS','ssl'=>'SMTPS'][$security] ?? '',
             'smtp'=>config('protocol') === 'smtp', 'issue'=>$issue,
             'recipient'=>filter_var($this->admin['email'], FILTER_VALIDATE_EMAIL) ? preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']) : '—'];

@@ -86,6 +86,9 @@ $results = [
 <div><?= $t('Destinataire du test','Test recipient') ?><b><?= e($smtp['recipient']) ?></b></div>
 </div>
 <p class="mail-hint"><?= $t('Le serveur utilise application/config/email.php. Les identifiants restent sur le serveur.','The server reads application/config/email.php. Credentials stay on the server.') ?></p>
+<?php if ($smtp['clearAuth']): ?>
+<p class="alert alert-warning"><?= $t('Le relais distant demande une authentification sans chiffrement obligatoire. Vérifiez TLS avant le test.','Authentication to a remote relay without enforced encryption. Check TLS before testing.') ?></p>
+<?php endif; ?>
 <?php if ($smtp['issue']): ?>
 <div class="alert alert-warning mb-0" id="mail-disabled"><?= $issues[$smtp['issue']] ?></div>
 <?php else: ?>

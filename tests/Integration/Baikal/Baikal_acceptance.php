@@ -1557,6 +1557,14 @@ class Baikal_acceptance extends EA_Controller
         $this->verify(count($testMails)===1 && array_column($testMails[0]['To'],'Address')===[$adminMail]
             && $beforeProbe===$snapshot() && $this->db->where('kind','test')->where('state','accepted')->count_all_results('mail_attempts')===1,
             'Probe sent to wrong address, sent twice or affected live jobs.');
+        $fault=Mail_attempt::begin($futureId,'update','provider',(int)$pid);
+        try {
+            Mail_attempt::finish($fault,static function () { throw new RuntimeException('Simulated handoff failure'); });
+        } catch (RuntimeException $exception) {
+            $this->verify($exception->getMessage()==='Simulated handoff failure','Unexpected audit error');
+        }
+        $this->verify($this->db->get_where('mail_attempts',['id'=>$fault])->row()->state==='uncertain'
+            && count($probes())===1 && $beforeProbe===$snapshot(), 'A failed handoff must remain uncertain without replay.');
         $this->passed('Mailpit admin probe, forced self-address, request guard, throttling, untouched outbox and calendars');
     }
 
