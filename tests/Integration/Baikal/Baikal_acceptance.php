@@ -2084,6 +2084,29 @@ class Baikal_acceptance extends EA_Controller
         $pack=$post($resend,['appointment_id'=>$bothId,'action'=>'preview']);
         $res=$post($resend,['appointment_id'=>$bothId,'action'=>'send','token'=>$pack['token'],'audience'=>'both']);
         $this->verify($res['result']===['customer'=>'accepted','provider'=>'accepted'],'Dual resend failed.');
+        // A partial manual resend leaves the other recipient for the automatic worker.
+        $partialId=$newLocal('z','partial-resend@example.org');
+        Appointment_notification_outbox::enqueue($this->appointments_model->find($partialId),'save',false);
+        $pack=$post($resend,['appointment_id'=>$partialId,'action'=>'preview']);
+        $res=$post($resend,['appointment_id'=>$partialId,'action'=>'send','token'=>$pack['token'],'audience'=>'customer']);
+        $this->verify($res['result']===['customer'=>'accepted'],'Single resend failed.');
+        $tick=time();
+        Appointment_notification_outbox::process($tick);
+        Appointment_notification_outbox::process($tick+31);
+        $history=$this->db->select('audience,kind,state')->where('appointment_id',$partialId)
+            ->where_in('audience',['provider','customer'])->order_by('id','ASC')->get('mail_attempts')->result_array();
+        $this->verify($history===[
+            ['audience'=>'customer','kind'=>'resend','state'=>'accepted'],
+            ['audience'=>'provider','kind'=>'create','state'=>'accepted'],
+        ],'Resuming a partial resend must only send the missing confirmation.');
+        // Isolate the subsequent offline recovery exercise from these disposable local fixtures.
+        $ids=[$manualId,$bothId,$partialId];
+        $clients=array_column($this->db->where_in('id',$ids)->get('appointments')->result_array(),'id_users_customer');
+        foreach (['mail_attempts','appointment_notification_outbox'] as $table) {
+            $this->db->where_in('appointment_id',$ids)->delete($table);
+        }
+        $this->db->where_in('id',$ids)->where('owavi_local_restore',1)->delete('appointments');
+        $this->db->where_in('id',$clients)->delete('users');
         $this->passed('Resend: paused queue, saved email and time, separate audiences, both, no replay, no duplicate on resume, private list and no DAV write');
         $this->customers_model->save($customer);
         $this->remove($forged.'.ics');
