@@ -335,7 +335,8 @@ class Unavailabilities_model extends EA_Model
         if (!preg_match('/^(?:appointments\.)?(id|start_datetime|end_datetime|update_datetime|book_datetime)(?:\s+(ASC|DESC))?$/i', (string) $order_by, $sort)) {
             $sort = ['', 'update_datetime', 'DESC'];
         }
-        $order_by = 'appointments.' . strtolower($sort[1]) . ' ' . (strtoupper($sort[2] ?? 'DESC'));
+        $order_by = 'appointments.' . strtolower($sort[1]);
+        $direction = strtoupper($sort[2] ?? 'DESC');
         $unavailabilities = $this->db
             ->select('appointments.*')
             ->from('appointments')
@@ -362,7 +363,7 @@ class Unavailabilities_model extends EA_Model
             ->group_end()
             ->limit($limit)
             ->offset($offset)
-            ->order_by($this->quote_order_by($order_by))
+            ->order_by($order_by, $direction)
             ->get()
             ->result_array();
 
