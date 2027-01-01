@@ -540,6 +540,24 @@ App.Pages.CaldavSettings = (function () {
         $('#calendar-baikal-name').val(current?.identity?.baikal_name || 'Baïkal');
         $('#calendar-title-format').val(current?.identity?.format || 'service');
         $('#remote-cancel-enabled').prop('checked', Boolean(current?.remote_cancellation_enabled));
+        const recent = current?.remote_cancellations || [];
+        const list = document.getElementById('remote-cancellations-list');
+        if (list) {
+            list.replaceChildren();
+            const mailStates = {waiting:t('notification en attente','notification waiting'),verified:t('notification vérifiée','notification verified'),
+                sending:t('envoi en cours','sending'),sent:t('traitement de notification terminé','notification processed'),
+                uncertain:t('envoi incertain','delivery uncertain'),superseded:t('notification remplacée','notification superseded')};
+            if (!recent.length) {
+                const li = document.createElement('li'); li.className = 'list-group-item text-muted';
+                li.textContent = t('Aucune annulation reçue.', 'No inbound cancellations.'); list.appendChild(li);
+            }
+            recent.forEach(entry => {
+                const li = document.createElement('li'); li.className = 'list-group-item';
+                li.textContent = '#' + entry.appointment_id + ' · ' + (entry.start || '—') + ' · ' +
+                    (entry.at || '—') + ' UTC · ' + (mailStates[entry.notification] || t('état inconnu','unknown state'));
+                list.appendChild(li);
+            });
+        }
         $('#baikal-current-url').text(current?.url || '');
         $('#baikal-pending').text(current ? current.pending : '—');
         $('#baikal-conflicts').text(current ? current.conflicts : '—');

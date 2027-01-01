@@ -334,7 +334,9 @@ class Caldav extends EA_Controller
                         $remote_cancellations[] = [$local_event, $journal, $revision];
                     } else {
                         // Without explicit opt-in and clean provenance, preserve for review.
-                        Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
+                        if (!in_array($journal['reason'] ?? '', ['remote_cancel_batch_review', 'remote_cancelled_or_missing'], true)) {
+                            Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
+                        }
                     }
                     $review_count++;
                     continue;

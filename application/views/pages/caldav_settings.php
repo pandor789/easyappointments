@@ -109,6 +109,8 @@
                     </div>
                     <button class="btn btn-outline-primary mt-2" id="remote-cancel-save" type="button" disabled><?= $t('Appliquer la politique', 'Apply policy') ?></button>
                     <p class="form-text mb-0"><?= $t('Après activation, effectuer une synchronisation réussie avant de supprimer un rendez-vous. Deux lectures espacées d’au moins une minute sont nécessaires. Les historiques, conflits, rendez-vous passés et suppressions de plus de trois rendez-vous à la fois restent en revue manuelle. Aucune écriture distante n’est faite par cette réception. Les emails dépendent des réglages de notification et de leur travailleur.', 'After activation, run a successful sync before deleting an appointment. Two reads at least one minute apart are required. Historical items, conflicts, past appointments and more than three simultaneous deletions stay in manual review. Inbound handling does not write remotely. Email depends on notification settings and worker.') ?></p>
+                    <h6 class="mt-3 mb-2"><?= $t('Dernières annulations reçues et état de notification', 'Recent inbound cancellations and notification status') ?></h6>
+                    <ul id="remote-cancellations-list" class="list-group list-group-flush small" aria-live="polite"></ul>
                 </div>
             </section>
 

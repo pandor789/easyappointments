@@ -207,11 +207,23 @@ class Caldav_settings extends EA_Controller
             $enabled = filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $counts = ['pending' => 0, 'conflict' => 0, 'held' => 0];
             $last_success = null;
+            $remote_cancellations = [];
             if ($enabled) {
                 foreach (Caldav_journal::entries($provider) as $entry) {
                     if (isset($counts[$entry['state']])) {
                         ++$counts[$entry['state']];
                     }
+                }
+                $recent = array_values(array_filter(Caldav_journal::entries($provider),
+                    fn($entry) => $entry['state'] === 'deleted' && $entry['reason'] === 'remote_cancel_confirmed'));
+                usort($recent, fn($a, $b) => strcmp($b['updated_at'], $a['updated_at']));
+                foreach (array_slice($recent, 0, 10) as $entry) {
+                    $job = $this->db->get_where('appointment_notification_outbox', [
+                        'appointment_id' => $entry['appointment_id'], 'provider_id' => $provider['id'],
+                    ])->row_array();
+                    $remote_cancellations[] = ['appointment_id' => (int) $entry['appointment_id'],
+                        'start' => $entry['remote_start'], 'end' => $entry['remote_end'],
+                        'at' => $entry['updated_at'], 'notification' => $job['state'] ?? 'unknown'];
                 }
                 $stored = json_decode((string) setting('caldav_last_success_' . $provider['id'], ''), true);
                 if (($stored['source'] ?? '') === Caldav_journal::source($settings)) {
@@ -228,6 +240,7 @@ class Caldav_settings extends EA_Controller
                 'notifications' => Calendar_supervision::notificationStatus($provider),
                 'identity' => Calendar_identity::preferences($provider),
                 'remote_cancellation_enabled' => (bool) Caldav_journal::remoteCancellationSince($provider),
+                'remote_cancellations' => $remote_cancellations,
                 'subscription_enabled' => Calendar_subscription::enabled((int) $provider['id'])]);
         } catch (Throwable $e) {
             json_exception($e);

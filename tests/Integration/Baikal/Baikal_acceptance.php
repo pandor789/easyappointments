@@ -1164,6 +1164,57 @@ class Baikal_acceptance extends EA_Controller
         Appointment_notification_outbox::process($t + 320);
         $this->verify(count($messages()) === $afterDelete && !$this->appointments_model->get(['id' => $remoteId]),
             'Remote cancellation was reimported or notification duplicated.');
+
+        // STATUS:CANCELLED also works; the resource may remain on Baikal and must not be deleted or reimported.
+        $statusId = $this->appointments_model->save([
+            'start_datetime' => $this->day(28, '10:00:00'), 'end_datetime' => $this->day(28, '10:30:00'),
+            'id_users_provider' => $pid, 'id_users_customer' => $customer['id'], 'id_services' => $service['id'],
+        ]);
+        $this->sync();
+        $statusUid = $this->appointments_model->find($statusId)['id_caldav_calendar'];
+        $statusHref = rawurlencode($statusUid) . '.ics';
+        $original = $this->remote->get($statusHref);
+        $cancelledIcs = Reader::read((string) $original->getBody());
+        $cancelledIcs->VEVENT->STATUS = 'CANCELLED';
+        $this->put($statusHref, $cancelledIcs->serialize(), $original->getHeaderLine('ETag'));
+        $cancelledTag = $this->remote->get($statusHref)->getHeaderLine('ETag');
+        $this->sync(false, 'manual review');
+        $this->verify(Caldav_journal::row($this->provider, $statusId)['reason'] === 'remote_cancel_pending_status', 'STATUS cancellation not recognized.');
+        $this->db->update('caldav_journal', ['updated_at' => gmdate('Y-m-d H:i:s', time() - 61)], ['appointment_id' => $statusId, 'provider_id' => $pid]);
+        $this->sync();
+        $beforeStatusMail = count($messages());
+        Appointment_notification_outbox::process($t + 350);
+        Appointment_notification_outbox::process($t + 380);
+        $this->verify(!$this->appointments_model->get(['id' => $statusId]) && $job($statusId)['state'] === 'sent' &&
+            count($messages()) > $beforeStatusMail && $this->remote->get($statusHref)->getHeaderLine('ETag') === $cancelledTag,
+            'STATUS cancellation failed or modified the remote resource.');
+        $this->remove($statusHref); // disposable fixture cleanup only
+
+        // Batch safety: four vanished owned events stay local and never create cancellation mail.
+        $batch = [];
+        foreach ([29,30,31,32] as $day) {
+            $batch[] = $this->appointments_model->save([
+                'start_datetime' => $this->day($day, '10:00:00'), 'end_datetime' => $this->day($day, '10:30:00'),
+                'id_users_provider' => $pid, 'id_users_customer' => $customer['id'], 'id_services' => $service['id'],
+            ]);
+        }
+        $this->sync();
+        foreach ($batch as $batchId) {
+            $record = $this->appointments_model->find($batchId);
+            $this->remove(rawurlencode($record['id_caldav_calendar']) . '.ics');
+        }
+        $beforeBatch = count($messages());
+        $this->sync(false, 'manual review');
+        foreach ($batch as $batchId) {
+            $this->verify($this->appointments_model->find($batchId) &&
+                Caldav_journal::row($this->provider, $batchId)['reason'] === 'remote_cancel_batch_review' &&
+                !$job($batchId), 'Bulk deletion was not protected.');
+        }
+        $this->sync(false, 'manual review');
+        $this->verify(count($messages()) === $beforeBatch, 'Bulk anomaly triggered notifications.');
+        foreach ($batch as $batchId) { $this->appointments_model->delete($batchId); } // disposable records only
+        $this->sync();
+        $this->passed('STATUS:CANCELLED remains untouched remotely; bulk missing events protected');
         $this->verify($post('caldav_settings/cancellation_policy', ['provider_id' => $pid, 'enabled' => '0'])['remote_cancellation_enabled'] === false,
             'Disable cancellation policy failed.');
         $this->passed('Named DAV mirror without invitations, remote move and two-read cancellation delivered verified SMTP once');
