@@ -49,7 +49,7 @@ App.Pages.CaldavSettings = (function () {
             t('Prestataire : ', 'Provider: ') + (n.provider_enabled ? (n.provider_address_configured ? t('activé', 'enabled') : t('adresse manquante', 'missing address')) : t('désactivé', 'disabled')));
         $('#supervision-notification-counts').text(!n ? '—' :
             t('En attente / vérifiés : ', 'Waiting / verified: ') + (n.counts.waiting + n.counts.verified) +
-            ' · ' + t('Envoyés : ', 'Sent: ') + n.counts.sent + ' · ' + t('Incertain : ', 'Uncertain: ') + (n.counts.uncertain + n.counts.sending));
+            ' · ' + t('Dossiers traités : ', 'Jobs processed: ') + n.counts.sent + ' · ' + t('Incertain : ', 'Uncertain: ') + (n.counts.uncertain + n.counts.sending));
     }
 
     function renderDiagnostic() {
@@ -71,27 +71,46 @@ App.Pages.CaldavSettings = (function () {
             baikal: 'Baïkal', outlook: 'Outlook'};
         $('#supervision-results').prop('hidden', false);
         $('#supervision-scope').text(d.from + ' — ' + d.to + ' (' + d.timezone + ') · Baïkal : ' + states[d.baikal] + ' · Outlook : ' + states[d.outlook]);
-        const $summary = $('#supervision-summary').empty();
+        // Use native DOM construction for the result table. Every value is
+        // assigned as text; no HTML parsing or external content is accepted.
+        const summary = document.getElementById('supervision-summary');
+        const rows = document.getElementById('supervision-findings');
+        summary.replaceChildren();
+        rows.replaceChildren();
+        const appendText = (parent, tag, value, className = '') => {
+            const node = document.createElement(tag);
+            node.textContent = String(value ?? '');
+            if (className) node.className = className;
+            parent.appendChild(node);
+            return node;
+        };
         if (d.baikal === 'unavailable' || d.outlook === 'unavailable' || !d.comparisons_complete) {
-            $('<p>', {class: 'text-warning fw-semibold'}).text(t('Audit partiel : aucune conclusion d’absence de doublon ne peut être tirée.', 'Partial audit: cannot conclude absence of duplicates.')).appendTo($summary);
+            appendText(summary, 'p', t('Audit partiel : aucune conclusion d’absence de doublon ne peut être tirée.', 'Partial audit: cannot conclude absence of duplicates.'), 'text-warning fw-semibold');
         }
-        $('<p>').text(d.counts.appointments + ' ' + t('rendez-vous clients', 'customer appointments') + ' · ' +
+        appendText(summary, 'p', d.counts.appointments + ' ' + t('rendez-vous clients', 'customer appointments') + ' · ' +
             d.counts.internal + ' ' + t('blocages internes', 'internal blocks') + ' · ' + d.counts.projection + ' ' +
             t('projections locales', 'local projections') + ' · ' + d.counts.unverified + ' ' + t('liens non vérifiés', 'unverified links') +
             ' · ' + d.counts.baikal_busy + ' ' + t('événements Baïkal occupés lus', 'busy Baikal events read') + ' · ' +
             d.counts.outlook_intervals + ' ' + t('plages Outlook', 'Outlook busy intervals') + ' · ' +
-            (d.held.current + d.held.historical) + ' ' + t('correspondances protégées (voir audit dédié)', 'held mappings (see dedicated audit)')).appendTo($summary);
-        const $list = $('<ul>', {class: 'mb-0'}).appendTo($summary);
-        for (const [k,v] of Object.entries(d.pair_counts)) $('<li>').text(labels[k] + ' : ' + v).appendTo($list);
-        if (d.findings_truncated) $('<div>', {class:'small text-muted'}).text(t('Les 100 premiers constats sont affichés ; les compteurs couvrent les comparaisons effectuées.', 'First 100 findings shown; counts cover comparisons performed.')).appendTo($summary);
+            (d.held.current + d.held.historical) + ' ' + t('correspondances protégées (voir audit dédié)', 'held mappings (see dedicated audit)'));
+        const list = appendText(summary, 'ul', '', 'mb-0');
+        for (const [k,v] of Object.entries(d.pair_counts)) appendText(list, 'li', (labels[k] || k) + ' : ' + v);
+        if (d.findings_truncated) appendText(summary, 'div', t('Les 100 premiers constats sont affichés ; les compteurs couvrent les comparaisons effectuées.', 'First 100 findings shown; counts cover comparisons performed.'), 'small text-muted');
         const plans = {protect_booking: t('Protéger le rendez-vous client ; vérifier les horaires.', 'Protect appointment; verify times.'),
             check_busy_sources: t('Comparer les sources occupées ; ne modifier aucun événement.', 'Review busy sources; do not modify events.'),
             compare_preserve_both: t('Comparer les éléments ; conserver les deux.', 'Compare records; keep both.')};
         const describe = r => (kinds[r.kind] || r.kind) + (r.id ? ' #' + r.id : '') + ' · ' + r.start + ' — ' + r.end;
-        const $rows = $('#supervision-findings').empty();
-        for (const f of d.findings) $('<tr>').append($('<td>').text(labels[f.code]), $('<td>').text(describe(f.first)),
-            $('<td>').text(describe(f.second)), $('<td>').text(plans[f.plan])).appendTo($rows);
-        if (!d.findings.length) $('<tr>').append($('<td>', {colspan: 4}).text(t('Aucun constat dans les données examinées.', 'No findings in reviewed data.'))).appendTo($rows);
+        for (const f of d.findings) {
+            const tr = rows.insertRow();
+            for (const value of [labels[f.code], describe(f.first), describe(f.second), plans[f.plan]]) {
+                tr.insertCell().textContent = value || '—';
+            }
+        }
+        if (!d.findings.length) {
+            const cell = rows.insertRow().insertCell();
+            cell.colSpan = 4;
+            cell.textContent = t('Aucun constat dans les données examinées.', 'No findings in reviewed data.');
+        }
     }
 
     function exportDiagnostic() {
@@ -539,7 +558,7 @@ App.Pages.CaldavSettings = (function () {
             clearDiagnostic();
             diagnostic = requireSuccess(await App.Http.CaldavSettings.supervision($provider.val(), $('#supervision-days').val()));
             if (Number(diagnostic.provider_id) !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Prestataire incohérent.', 'Unexpected provider.')); }
-            renderDiagnostic();
+            try { renderDiagnostic(); } catch (e) { clearDiagnostic(); throw e; }
         }));
         $('#supervision-export').on('click', exportDiagnostic);
         $('#supervision-days').on('change', clearDiagnostic);
