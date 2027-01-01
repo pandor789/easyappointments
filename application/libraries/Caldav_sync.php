@@ -96,6 +96,11 @@ class Caldav_sync
      */
     public function save_appointment(array $appointment, array $service, array $provider, array $customer, ?string $expected_etag = null): ?string
     {
+        // Defense in depth: even a direct invocation cannot export local blocks.
+        if (!empty($appointment['is_unavailability']) || empty($appointment['id_users_customer']) ||
+            empty($appointment['id_services'])) {
+            throw new RuntimeException('Only customer appointments may be exported to CalDAV.');
+        }
         try {
             $ics_file = $this->get_appointment_ics_file($appointment, $service, $provider, $customer);
 

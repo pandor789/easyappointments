@@ -29,6 +29,23 @@ const assert = require('node:assert/strict');
         ]);
         await page.waitForURL(/calendar/);
         await page.goto(base + 'caldav_settings');
+        const [diagnosis] = await Promise.all([
+            page.waitForResponse(r => r.url().includes('/caldav_settings/supervision')),
+            page.locator('#supervision-run').click(),
+        ]);
+        assert.equal(diagnosis.status(), 200);
+        const diagnostic = await diagnosis.json();
+        assert.equal(diagnostic.baikal, 'read');
+        assert(diagnostic.pair_counts.same_slot > 0);
+        await page.locator('#supervision-findings tr').first().waitFor({state:'visible'});
+        const [diagnosticDownload] = await Promise.all([
+            page.waitForEvent('download'), page.locator('#supervision-export').click(),
+        ]);
+        const diagnosticChunks = [];
+        for await (const chunk of await diagnosticDownload.createReadStream()) diagnosticChunks.push(chunk);
+        const diagnosticExport = Buffer.concat(diagnosticChunks).toString('utf8');
+        assert(!/distinct-same-slot-ci|start_datetime|remote_etag|calendar\.ics|disposable-password|source_key/.test(diagnosticExport));
+        assert.equal(JSON.parse(diagnosticExport).pair_counts.same_slot, diagnostic.pair_counts.same_slot);
         const [inventory] = await Promise.all([
             page.waitForResponse(r => r.url().includes('/held_inventory')),
             page.locator('#held-review-load').click(),

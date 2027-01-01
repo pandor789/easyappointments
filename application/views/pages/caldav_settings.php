@@ -73,6 +73,55 @@
                 </div>
             </div>
 
+            <section class="card mb-4" aria-labelledby="supervision-heading">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap gap-3 justify-content-between align-items-start">
+                        <div>
+                            <h5 id="supervision-heading" class="mb-1"><?= $t('Centre de supervision des calendriers', 'Calendar supervision') ?></h5>
+                            <p class="text-muted mb-0"><?= $t('Diagnostic du prestataire sélectionné, sans déclencher de synchronisation.', 'Diagnostic for the selected provider without triggering synchronization.') ?></p>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <select class="form-select w-auto" id="supervision-days" aria-label="<?= $t('Horizon du diagnostic', 'Diagnostic horizon') ?>">
+                                <option value="7"><?= $t('7 jours', '7 days') ?></option>
+                                <option value="30" selected><?= $t('30 jours', '30 days') ?></option>
+                                <option value="90"><?= $t('90 jours', '90 days') ?></option>
+                            </select>
+                            <button id="supervision-run" class="btn btn-primary" type="button" disabled><?= $t('Lancer le diagnostic', 'Run diagnostic') ?></button>
+                        </div>
+                    </div>
+                    <div class="row g-2 mt-3">
+                        <div class="col-md-4"><div class="border rounded p-3 h-100">
+                            <div class="small text-muted">Baïkal · CalDAV</div><strong id="supervision-baikal">—</strong>
+                            <div class="small"><?= $t('Rendez-vous clients uniquement en sortie', 'Only customer appointments exported') ?></div>
+                        </div></div>
+                        <div class="col-md-4"><div class="border rounded p-3 h-100">
+                            <div class="small text-muted">Outlook · ICS</div><strong id="supervision-outlook">—</strong>
+                            <div class="small"><?= $t('Lecture seule · disponibilité', 'Read-only · availability') ?></div>
+                            <a class="small" href="<?= site_url('outlook_settings') ?>"><?= $t('Configurer', 'Configure') ?></a>
+                        </div></div>
+                        <div class="col-md-4"><div class="border rounded p-3 h-100">
+                            <div class="small text-muted"><?= $t('Notifications', 'Notifications') ?></div>
+                            <div id="supervision-notification-policy" class="small">—</div>
+                            <div id="supervision-notification-counts" class="small mt-1">—</div>
+                        </div></div>
+                    </div>
+                    <p class="small mt-3 mb-2"><i class="fas fa-shield-alt me-1"></i><?= $t('Les plages internes, pauses et blocages Easy!Appointments restent locaux. Les événements occupés de Baïkal et Outlook empêchent une réservation.', 'Internal restrictions, breaks and blocks stay local. Busy events from Baikal and Outlook prevent booking.') ?></p>
+                    <div id="supervision-results" hidden>
+                        <p id="supervision-scope" class="small fw-semibold" role="status" aria-live="polite"></p>
+                        <div id="supervision-summary" class="border rounded p-3 mb-3"></div>
+                        <h6><?= $t('Prévisualisation des vérifications et corrections', 'Review and correction preview') ?></h6>
+                        <p class="small text-muted"><?= $t('Créneaux identiques : candidats à examiner, jamais des doublons prouvés. Outlook ne conserve que des intervalles occupés fusionnés. Aucun bouton d’application ni suppression.', 'Identical slots are review candidates, never proven duplicates. Outlook retains merged busy intervals only. No apply or deletion action.') ?></p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle">
+                                <thead><tr><th><?= $t('Constat', 'Finding') ?></th><th><?= $t('Premier élément', 'First record') ?></th><th><?= $t('Second élément', 'Second record') ?></th><th><?= $t('Plan proposé', 'Proposed review') ?></th></tr></thead>
+                                <tbody id="supervision-findings"></tbody>
+                            </table>
+                        </div>
+                        <button class="btn btn-outline-secondary btn-sm" type="button" id="supervision-export"><?= $t('Exporter la synthèse sans détails d’agenda', 'Export redacted summary') ?></button>
+                    </div>
+                </div>
+            </section>
+
             <section class="card mb-4" aria-labelledby="held-review-heading">
                 <div class="card-body">
                     <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start">

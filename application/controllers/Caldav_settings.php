@@ -20,6 +20,7 @@
  */
 require_once APPPATH . 'libraries/Caldav_journal.php';
 require_once APPPATH . 'libraries/Caldav_held_review.php';
+require_once APPPATH . 'libraries/Calendar_supervision.php';
 
 class Caldav_settings extends EA_Controller
 {
@@ -120,6 +121,23 @@ class Caldav_settings extends EA_Controller
         }
     }
 
+    /** Explicit live diagnostic; POST gives CSRF protection, but never changes state. */
+    public function supervision(): void
+    {
+        if ($this->input->method() !== 'post') {
+            show_error('Method not allowed', 405);
+        }
+        try {
+            $provider = $this->provider();
+            $this->output->set_header('Cache-Control: no-store');
+            json_response(['success' => true] + Calendar_supervision::report($provider, (int) request('days', 30)));
+        } catch (Throwable $e) {
+            json_response(['success' => false, 'message' => config('language') === 'french'
+                ? 'Diagnostic incomplet : inventaire trop volumineux, indisponible ou modifié pendant la lecture. Réessayez.'
+                : 'Diagnostic incomplete: inventory too large, unavailable or changed during the read. Try again.'], 400);
+        }
+    }
+
     /** Read actual connection configuration and journal counts; not an online connectivity claim. */
     public function status(): void
     {
@@ -147,7 +165,8 @@ class Caldav_settings extends EA_Controller
                 'url' => $enabled ? (string) $settings['caldav_url'] : '',
                 'username' => $enabled ? (string) $settings['caldav_username'] : '',
                 'pending' => $counts['pending'], 'conflicts' => $counts['conflict'], 'held' => $counts['held'],
-                'last_success' => $last_success]);
+                'last_success' => $last_success, 'outlook' => Outlook_calendar_store::status($provider),
+                'notifications' => Calendar_supervision::notificationStatus($provider)]);
         } catch (Throwable $e) {
             json_exception($e);
         }

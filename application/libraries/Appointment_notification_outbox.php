@@ -39,6 +39,8 @@ class Appointment_notification_outbox
 
     public static function enqueue(array $appointment, string $kind, bool $manage = true, string $reason = ''): void
     {
+        // Imported events and local restrictions never generate customer/provider mail.
+        if (!empty($appointment['is_unavailability'])) return;
         $db = self::db();
         if (!$db->table_exists('appointment_notification_outbox')) {
             throw new RuntimeException('Run the appointment notification outbox migration.');
@@ -101,6 +103,10 @@ class Appointment_notification_outbox
         }
         // This worker does not claim verification of the legacy Google integration.
         if (filter_var($provider['settings']['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return false;
+        }
+        // A newer Outlook busy interval or stale coverage must postpone a confirmation.
+        if ($job['kind'] === 'save' && Outlook_calendar_store::blocksBooking($provider, $appointment)) {
             return false;
         }
         if (!$job['source_key']) {

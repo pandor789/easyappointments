@@ -301,6 +301,13 @@ final class Outlook_calendar_store
         return $intervals;
     }
 
+    /** Read the cached busy coverage without refreshing or persisting anything. */
+    public static function auditIntervals(array $provider, DateTimeImmutable $start, DateTimeImmutable $end): ?array
+    {
+        $row = self::row((int) $provider['id']);
+        return $row ? self::intervals($row, $provider, $start, $end) : null;
+    }
+
     /** Final booking/update check (called under the shared local calendar lock). */
     public static function blocksBooking(array $provider, array $appointment): bool
     {

@@ -9,6 +9,7 @@ use Sabre\VObject\Reader;
 
 require_once APPPATH . 'controllers/Caldav.php';
 require_once APPPATH . 'libraries/Caldav_held_review.php';
+require_once APPPATH . 'libraries/Calendar_supervision.php';
 
 class Baikal_acceptance extends EA_Controller
 {
@@ -187,6 +188,8 @@ class Baikal_acceptance extends EA_Controller
             'Anonymous Outlook settings access was allowed.');
         $this->verify($web->get('caldav_settings/held_inventory', ['query' => ['provider_id' => $this->provider['id']]])->getStatusCode() === 403,
             'Anonymous audit access was allowed.');
+        $this->verify($web->get('caldav_settings/supervision', ['query' => ['provider_id' => $this->provider['id']]])->getStatusCode() === 403,
+            'Anonymous supervision access was allowed.');
         $web->get('login');
         $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
         $this->webPost = $request;
@@ -229,6 +232,8 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($web->get('caldav/sync/' . $id)->getStatusCode() === 405, 'Synchronization accepted unsafe GET.');
         $this->verify($web->get('caldav_settings/held_check', ['query' => ['provider_id' => $id]])->getStatusCode() === 405,
             'Remote audit accepted unsafe GET.');
+        $this->verify($web->get('caldav_settings/supervision', ['query' => ['provider_id' => $id]])->getStatusCode() === 405,
+            'Supervision accepted GET.');
         $request('caldav/sync/' . $id);
         $after = $status();
         $this->verify(($after['enabled'] ?? false) === true && !empty($after['last_success']) &&
@@ -357,6 +362,15 @@ class Baikal_acceptance extends EA_Controller
         $id = $this->unavailabilities_model->save($block);
         $local = $this->unavailabilities_model->find($id);
         $this->synchronization->sync_unavailability_saved($local, $provider);
+        $rejected = false;
+        try {
+            $this->caldav_sync->save_appointment($local, $service, $provider, $customer);
+        } catch (RuntimeException $e) {
+            $rejected = str_contains($e->getMessage(), 'Only customer appointments');
+        }
+        Appointment_notification_outbox::enqueue($local, 'save');
+        $this->verify($rejected && !$this->db->get_where('appointment_notification_outbox', ['appointment_id' => $id])->row_array(),
+            'Direct transport or notification bypass for local restrictions.');
         $this->sync();
         $this->verify($this->events() === [] && !Caldav_journal::row($provider, $id),
             'Internal unavailability exported or queued.');
@@ -428,6 +442,9 @@ class Baikal_acceptance extends EA_Controller
                 ]), 'Could not seed grouped audit fixture.');
             }
         }
+        // Different UID with same slot: a candidate, not an authorized deletion.
+        $this->put('distinct-same-slot.ics', $this->calendar('distinct-same-slot-ci',
+            $block['start_datetime'], $block['end_datetime']));
         $count = 2 + count($bulkIds);
         $snapshot = fn() => [
             $this->db->order_by('id')->get('caldav_journal')->result_array(),
@@ -437,6 +454,13 @@ class Baikal_acceptance extends EA_Controller
         $before = $snapshot();
         $get = $this->webGet;
         $post = $this->webPost;
+        $diagnostic = $post('caldav_settings/supervision', ['provider_id' => $pid]);
+        $this->verify($diagnostic['baikal'] === 'read' && $diagnostic['outlook'] === 'disabled' &&
+            $diagnostic['held']['current'] === $count && $diagnostic['pair_counts']['expected_mirror'] >= 1 &&
+            $diagnostic['pair_counts']['same_slot'] >= 1 && $diagnostic['comparisons_complete'] &&
+            !str_contains(json_encode($diagnostic), 'distinct-same-slot-ci') &&
+            !str_contains(json_encode($diagnostic), $uid) && $before === $snapshot(),
+            'Global diagnosis failed or changed data / disclosed remote UID.');
         $response = $get('caldav_settings/held_inventory', ['provider_id' => $pid]);
         $raw = (string) $response->getBody();
         $audit = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
@@ -480,6 +504,7 @@ class Baikal_acceptance extends EA_Controller
             Caldav_held_review::checkRemote($provider, $entries[$id]['id'])['plan'] === 'preserve_ambiguous' &&
             $altered === $snapshot(), 'Unverified same-UID link was considered a proven duplicate or changed by the audit.');
         $this->db->update('caldav_journal', ['local_hash' => $projectedState['local_hash']], ['id' => $projectedState['id']]);
+        $this->remove('distinct-same-slot.ics'); // disposable external fixture only
         if ($bulkIds) $this->db->where_in('appointment_id', $bulkIds)->delete('caldav_journal'); // disposable fixture only
         $this->unavailabilities_model->delete($coincident); // disposable fixture only
         $this->move($href, $block['start_datetime'], $this->day(1, '11:15:00'));
@@ -517,6 +542,9 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($status['fresh'] && $status['interval_count'] === 1 &&
             !str_contains(json_encode($stored), 'disposable-secret') &&
             !str_contains(json_encode($status), 'disposable-secret'), 'ICS link was not encrypted or snapshot not ready.');
+        $outlookDiagnostic = $post('caldav_settings/supervision', ['provider_id' => $pid]);
+        $this->verify($outlookDiagnostic['outlook'] === 'cached' && $outlookDiagnostic['counts']['outlook_intervals'] === 1,
+            'Supervision did not examine cached Outlook occupancy.');
         $this->verify(Outlook_calendar_store::blocksBooking($provider, ['start_datetime' => $busyStart, 'end_datetime' => $busyEnd]),
             'Final booking check ignores Outlook.');
         $this->load->library('availability');
@@ -553,6 +581,8 @@ class Baikal_acceptance extends EA_Controller
             $after['last_success'] === $stored['last_success'] && $after['last_error'] === 'refresh_failed',
             'Failed refresh removed the last known good snapshot.');
         $this->db->update('outlook_sources', ['last_success' => gmdate('Y-m-d H:i:s', time() - 1500)], ['provider_id' => $pid]);
+        $staleDiagnostic = $post('caldav_settings/supervision', ['provider_id' => $pid]);
+        $this->verify($staleDiagnostic['outlook'] === 'unavailable', 'Stale Outlook diagnostic incorrectly treated source as free.');
         $this->verify($this->availability->get_available_hours($date, $service, $provider) === [] &&
             Outlook_calendar_store::blocksBooking($provider, ['start_datetime' => $this->day(3, '15:00:00'),
                 'end_datetime' => $this->day(3, '15:30:00')]), 'Stale Outlook is treated as free.');
@@ -874,6 +904,8 @@ class Baikal_acceptance extends EA_Controller
         $job = fn(int $id) => $this->db->get_where('appointment_notification_outbox', ['appointment_id' => $id])->row_array();
         setting(['customer_notifications' => '1', 'company_email' => 'ea-ci@example.org',
             'company_name' => 'EA CI']);
+        $this->providers_model->set_setting((int) $this->provider['id'], 'notifications', '1');
+        $this->provider = $this->providers_model->find($this->provider['id']);
         $id = Appointment_notification_outbox::withIntent('save', false, '', fn() => $this->appointments_model->save([
             'start_datetime' => $this->day(25, '10:00:00'), 'end_datetime' => $this->day(25, '10:30:00'),
             'id_users_provider' => $this->provider['id'], 'id_users_customer' => $customer['id'],
@@ -883,6 +915,15 @@ class Baikal_acceptance extends EA_Controller
         $this->sync();
         $t = time();
         $before = count($messages());
+        // Outlook can become occupied after the appointment was saved. No
+        // confirmation until its latest cached occupancy is clear again.
+        $feed = $this->calendar('notification-outlook-ci', $this->day(25, '10:00:00'), $this->day(25, '10:30:00'));
+        Outlook_calendar_store::connect($this->provider, 'https://outlook.office365.com/owa/calendar/disposable-notify/calendar.ics',
+            fn($link, $from, $to, $zone) => Ics_busy_source::parse($feed, $from, $to, $zone));
+        Appointment_notification_outbox::process($t);
+        $this->verify($job($id)['state'] === 'waiting' && count($messages()) === $before,
+            'New Outlook conflict did not postpone notification.');
+        Outlook_calendar_store::disconnect($this->provider); // fixture only
         Appointment_notification_outbox::process($t);
         Appointment_notification_outbox::process($t + 29);
         $this->verify(count($messages()) === $before && $job($id)['state'] === 'verified',
@@ -892,17 +933,24 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($job($id)['state'] === 'sent' && count($first) > $before,
             'No real SMTP delivery occurred for the verified appointment.');
         $appointment = $this->appointments_model->find($id);
+        $providerMessage = null;
         $customerMessage = null;
         foreach ($first as $message) {
             foreach ($message['To'] ?? [] as $recipient) {
                 if (strcasecmp($recipient['Address'] ?? '', $customer['email']) === 0) {
                     $customerMessage = $message;
-                    break 2;
+                }
+                if (strcasecmp($recipient['Address'] ?? '', $this->provider['email']) === 0) {
+                    $providerMessage = $message;
                 }
             }
         }
-        $this->verify($customerMessage !== null, 'No customer message in Mailpit.');
+        $this->verify($customerMessage !== null && $providerMessage !== null, 'Missing customer or provider message in Mailpit.');
+        $providerBody = json_decode((string) $mail->get('api/v1/message/' . $providerMessage['ID'])->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->verify(str_contains(($providerBody['HTML'] ?? '') . ($providerBody['Text'] ?? ''), 'calendar/reschedule/' . $appointment['hash']) &&
+            empty($providerBody['Attachments']), 'Provider email missing management link or contains duplicate calendar attachment.');
         $body = json_decode((string) $mail->get('api/v1/message/' . $customerMessage['ID'])->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        $this->verify(!empty($body['Attachments']), 'Customer calendar invitation missing.');
         $this->verify(str_contains(($body['HTML'] ?? '') . ($body['Text'] ?? ''), 'booking/reschedule/' . $appointment['hash']),
             'Customer management link missing from delivered email.');
         $this->passed('Verified delay: no mail before 30 seconds; real SMTP email contains customer management link');

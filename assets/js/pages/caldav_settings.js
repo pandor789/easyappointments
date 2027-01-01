@@ -29,7 +29,82 @@ App.Pages.CaldavSettings = (function () {
     let busy = false;
     let calendars = [];
 
+    let diagnostic = null;
     let audit = null;
+
+    function clearDiagnostic() {
+        diagnostic = null;
+        $('#supervision-results').prop('hidden', true);
+        $('#supervision-findings').empty();
+    }
+
+    function renderSupervisionStatus() {
+        $('#supervision-baikal').text(!current ? '—' : current.enabled ? t('Configuré', 'Configured') : t('Non connecté', 'Not connected'));
+        const o = current?.outlook;
+        $('#supervision-outlook').text(!o ? '—' : !o.enabled ? t('Non connecté', 'Not connected') :
+            o.fresh ? t('Instantané récent', 'Recent snapshot') : t('Données périmées : réservation bloquée', 'Stale data: booking blocked'));
+        const n = current?.notifications;
+        $('#supervision-notification-policy').text(!n ? '—' :
+            t('Client : ', 'Customer: ') + (n.customer_enabled ? t('activé', 'enabled') : t('désactivé', 'disabled')) + ' · ' +
+            t('Prestataire : ', 'Provider: ') + (n.provider_enabled ? (n.provider_address_configured ? t('activé', 'enabled') : t('adresse manquante', 'missing address')) : t('désactivé', 'disabled')));
+        $('#supervision-notification-counts').text(!n ? '—' :
+            t('En attente / vérifiés : ', 'Waiting / verified: ') + (n.counts.waiting + n.counts.verified) +
+            ' · ' + t('Envoyés : ', 'Sent: ') + n.counts.sent + ' · ' + t('Incertain : ', 'Uncertain: ') + (n.counts.uncertain + n.counts.sending));
+    }
+
+    function renderDiagnostic() {
+        const d = diagnostic;
+        if (!d) return;
+        const states = {
+            read: t('lecture directe réussie', 'live read succeeded'), cached: t('instantané récent', 'recent snapshot'),
+            disabled: t('non configuré', 'not configured'), unavailable: t('non vérifié / indisponible', 'unverified / unavailable'),
+        };
+        const labels = {
+            expected_mirror: t('Miroirs attendus (même UID et créneau)', 'Expected mirrors (same UID and slot)'),
+            same_slot: t('Créneaux identiques à examiner', 'Identical slots to review'),
+            uid_collision: t('Identifiants distants répétés', 'Repeated remote identifiers'),
+            booking_overlap: t('Chevauchements avec un rendez-vous', 'Overlaps with appointment'),
+            outlook_overlap: t('Recouvrements avec les plages Outlook', 'Overlap with Outlook busy intervals'),
+        };
+        const kinds = {appointments: t('Rendez-vous client', 'Customer appointment'), internal: t('Blocage interne', 'Internal block'),
+            projection: t('Projection Baïkal', 'Baikal projection'), unverified: t('Lien non vérifié', 'Unverified link'),
+            baikal: 'Baïkal', outlook: 'Outlook'};
+        $('#supervision-results').prop('hidden', false);
+        $('#supervision-scope').text(d.from + ' — ' + d.to + ' (' + d.timezone + ') · Baïkal : ' + states[d.baikal] + ' · Outlook : ' + states[d.outlook]);
+        const $summary = $('#supervision-summary').empty();
+        if (d.baikal === 'unavailable' || d.outlook === 'unavailable' || !d.comparisons_complete) {
+            $('<p>', {class: 'text-warning fw-semibold'}).text(t('Audit partiel : aucune conclusion d’absence de doublon ne peut être tirée.', 'Partial audit: cannot conclude absence of duplicates.')).appendTo($summary);
+        }
+        $('<p>').text(d.counts.appointments + ' ' + t('rendez-vous clients', 'customer appointments') + ' · ' +
+            d.counts.internal + ' ' + t('blocages internes', 'internal blocks') + ' · ' + d.counts.projection + ' ' +
+            t('projections locales', 'local projections') + ' · ' + d.counts.unverified + ' ' + t('liens non vérifiés', 'unverified links') +
+            ' · ' + d.counts.baikal_busy + ' ' + t('événements Baïkal occupés lus', 'busy Baikal events read') + ' · ' +
+            d.counts.outlook_intervals + ' ' + t('plages Outlook', 'Outlook busy intervals') + ' · ' +
+            (d.held.current + d.held.historical) + ' ' + t('correspondances protégées (voir audit dédié)', 'held mappings (see dedicated audit)')).appendTo($summary);
+        const $list = $('<ul>', {class: 'mb-0'}).appendTo($summary);
+        for (const [k,v] of Object.entries(d.pair_counts)) $('<li>').text(labels[k] + ' : ' + v).appendTo($list);
+        if (d.findings_truncated) $('<div>', {class:'small text-muted'}).text(t('Les 100 premiers constats sont affichés ; les compteurs couvrent les comparaisons effectuées.', 'First 100 findings shown; counts cover comparisons performed.')).appendTo($summary);
+        const plans = {protect_booking: t('Protéger le rendez-vous client ; vérifier les horaires.', 'Protect appointment; verify times.'),
+            check_busy_sources: t('Comparer les sources occupées ; ne modifier aucun événement.', 'Review busy sources; do not modify events.'),
+            compare_preserve_both: t('Comparer les éléments ; conserver les deux.', 'Compare records; keep both.')};
+        const describe = r => (kinds[r.kind] || r.kind) + (r.id ? ' #' + r.id : '') + ' · ' + r.start + ' — ' + r.end;
+        const $rows = $('#supervision-findings').empty();
+        for (const f of d.findings) $('<tr>').append($('<td>').text(labels[f.code]), $('<td>').text(describe(f.first)),
+            $('<td>').text(describe(f.second)), $('<td>').text(plans[f.plan])).appendTo($rows);
+        if (!d.findings.length) $('<tr>').append($('<td>', {colspan: 4}).text(t('Aucun constat dans les données examinées.', 'No findings in reviewed data.'))).appendTo($rows);
+    }
+
+    function exportDiagnostic() {
+        if (!diagnostic) return;
+        const d = diagnostic;
+        const report = {version: 1, provider_id: d.provider_id, baikal: d.baikal, outlook: d.outlook,
+            counts: d.counts, held: d.held, pair_counts: d.pair_counts, comparisons_complete: d.comparisons_complete,
+            findings_truncated: d.findings_truncated, notifications: d.notifications};
+        const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type:'application/json'}));
+        const link = document.createElement('a');
+        link.href = url; link.download = 'calendar-supervision-' + d.provider_id + '.json'; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
     let remoteChecks = new Map();
 
     let groupRunning = false;
@@ -363,7 +438,8 @@ App.Pages.CaldavSettings = (function () {
         $('#baikal-test, #baikal-sync, #baikal-disconnect').prop('disabled', busy || !connected);
         $('#baikal-refresh').prop('disabled', busy || !selected);
         $('#save-settings').prop('disabled', busy);
-        $('#held-review-load').prop('disabled', busy || !selected);
+        $('#held-review-load, #supervision-run, #supervision-days').prop('disabled', busy || !selected);
+        $('#supervision-export').prop('disabled', busy || !diagnostic);
         $('#held-review-prev').prop('disabled', busy || !audit || audit.page <= 1);
         $('#held-review-next').prop('disabled', busy || !audit || audit.page >= audit.pages);
         $('#held-review-export').prop('disabled', busy || !audit);
@@ -414,6 +490,7 @@ App.Pages.CaldavSettings = (function () {
         } else {
             $badge.addClass('text-bg-secondary').text(t('État inconnu', 'Status unknown'));
         }
+        renderSupervisionStatus();
         $('#baikal-current-url').text(current?.url || '');
         $('#baikal-pending').text(current ? current.pending : '—');
         $('#baikal-conflicts').text(current ? current.conflicts : '—');
@@ -426,6 +503,7 @@ App.Pages.CaldavSettings = (function () {
 
     async function readStatus(resetFields = false) {
         clearAudit();
+        clearDiagnostic();
         if (!$provider.val()) { current = null; renderStatus(); return; }
         current = requireSuccess(await App.Http.CaldavSettings.status($provider.val()));
         renderStatus();
@@ -457,6 +535,14 @@ App.Pages.CaldavSettings = (function () {
     }
 
     function initialize() {
+        $('#supervision-run').on('click', () => run(async () => {
+            clearDiagnostic();
+            diagnostic = requireSuccess(await App.Http.CaldavSettings.supervision($provider.val(), $('#supervision-days').val()));
+            if (diagnostic.provider_id !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Prestataire incohérent.', 'Unexpected provider.')); }
+            renderDiagnostic();
+        }));
+        $('#supervision-export').on('click', exportDiagnostic);
+        $('#supervision-days').on('change', clearDiagnostic);
         $('#held-review-load').on('click', () => run(() => readAudit()));
         $('#held-review-prev').on('click', () => run(() => readAudit(audit.page - 1)));
         $('#held-review-next').on('click', () => run(() => readAudit(audit.page + 1)));

@@ -26,6 +26,10 @@ App.Http.CaldavSettings = (function () {
         return $.getJSON(App.Utils.Url.siteUrl('caldav_settings/status'), { provider_id: providerId });
     }
 
+    function supervision(providerId, days = 30) {
+        return post('supervision', { provider_id: providerId, days });
+    }
+
     function heldInventory(providerId, page = 1) {
         return $.getJSON(App.Utils.Url.siteUrl('caldav_settings/held_inventory'), { provider_id: providerId, page });
     }
@@ -48,5 +52,5 @@ App.Http.CaldavSettings = (function () {
         return post('save', { caldav_settings: [{ name: 'caldav_allowed_hosts', value }] });
     }
 
-    return { status, heldInventory, heldCheck, discover, testSaved, save };
+    return { status, supervision, heldInventory, heldCheck, discover, testSaved, save };
 })();

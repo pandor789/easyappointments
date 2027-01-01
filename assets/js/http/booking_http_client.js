@@ -24,6 +24,8 @@ App.Http.Booking = (function () {
     const $captchaHint = $('#captcha-hint');
     const $captchaTitle = $('.captcha-title');
 
+    let hoursRequest = 0;
+    const fr = vars('language') === 'french';
     const MONTH_SEARCH_LIMIT = 2; // Months in the future
 
     const moment = window.moment;
@@ -43,7 +45,8 @@ App.Http.Booking = (function () {
      * @param {String} selectedDate The selected date of the available hours we need.
      */
     function getAvailableHours(selectedDate) {
-        $availableHours.empty();
+        const requestNumber = ++hoursRequest;
+        $availableHours.empty().attr('aria-busy', 'true').text(fr ? 'Recherche des créneaux…' : 'Finding available times…');
 
         // Find the selected service duration (it is going to be send within the "data" object).
         const serviceId = $selectService.val();
@@ -76,7 +79,8 @@ App.Http.Booking = (function () {
         };
 
         $.post(url, data).done((response) => {
-            $availableHours.empty();
+            if (requestNumber !== hoursRequest) return;
+            $availableHours.empty().attr('aria-busy', 'false');
 
             // The response contains the available hours for the selected provider and service. Fill the available
             // hours div with response data.
@@ -115,7 +119,9 @@ App.Http.Booking = (function () {
 
                     $availableHours.append(
                         $('<button/>', {
-                            'class': 'btn btn-outline-secondary w-100 shadow-none available-hour',
+                            'class': 'btn btn-outline-secondary w-100 shadow-none available-hour py-2',
+                            'type': 'button',
+                            'aria-pressed': 'false',
                             'data': {
                                 'value': availableHour,
                             },
@@ -135,17 +141,32 @@ App.Http.Booking = (function () {
                                 moment(vars('appointment_data').start_datetime).format('HH:mm'),
                         )
                         .addClass('selected-hour');
-                } else {
-                    // Set the first available hour as the default selection.
-                    $('.available-hour:eq(0)').addClass('selected-hour');
                 }
-
+                // A new booking requires an explicit selection. Show the next
+                // three slots for the selected date, with an easy way to expand.
+                const $hours = $availableHours.find('.available-hour');
+                $hours.filter('.selected-hour').attr('aria-pressed', 'true');
+                if ($hours.length > 3 && !$hours.slice(3).filter('.selected-hour').length) {
+                    const $extra = $hours.slice(3).addClass('d-none');
+                    $('<button>', {type:'button', class:'btn btn-link text-decoration-none', 'aria-expanded':'false'})
+                        .text(fr ? 'Afficher tous les horaires' : 'Show all times')
+                        .on('click', function () {
+                            $extra.removeClass('d-none');
+                            $(this).attr('aria-expanded','true').remove();
+                            $extra.first().trigger('focus');
+                        }).appendTo($availableHours);
+                }
                 App.Pages.Booking.updateConfirmFrame();
             }
 
             if (!$availableHours.find('.available-hour').length) {
                 $availableHours.text(lang('no_available_hours'));
             }
+        }).fail(() => {
+            if (requestNumber !== hoursRequest) return;
+            $availableHours.attr('aria-busy','false').empty().text(fr
+                ? 'Impossible de vérifier les disponibilités. Choisissez à nouveau une date.'
+                : 'Unable to verify availability. Select a date again.');
         });
     }
 

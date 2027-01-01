@@ -6,6 +6,7 @@ on:
       - lab/calendar-core-v1
       - lab/calendar-review-v1
       - lab/calendar-review-batch-v1
+      - lab/calendar-supervision-v1
 permissions:
   contents: read
 jobs:
@@ -33,6 +34,12 @@ jobs:
           php -l application/libraries/Outlook_calendar_store.php
           php -l application/libraries/Caldav_journal.php
           php -l application/libraries/Caldav_held_review.php
+          php -l application/libraries/Calendar_supervision.php
+          php -l application/libraries/Notifications.php
+          php -l application/libraries/Email_messages.php
+          php -l application/libraries/Appointment_notification_outbox.php
+          php -l application/views/components/booking_time_step.php
+          php -l application/views/components/appointments_modal.php
           php -l application/libraries/Caldav_sync.php
           php -l application/libraries/Availability.php
           php -l application/controllers/Outlook_settings.php
@@ -45,3 +52,4 @@ jobs:
           php -l application/views/pages/caldav_settings.php
           php -l tests/Integration/Baikal/Baikal_acceptance.php
       - run: php tests/Integration/Ics/ics_busy_source_test.php
+      - run: php tests/Integration/Ics/calendar_supervision_test.php

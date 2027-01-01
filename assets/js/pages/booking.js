@@ -552,8 +552,9 @@ App.Pages.Booking = (function () {
          * Triggered whenever the user clicks on an available hour for his appointment.
          */
         $availableHours.on('click', '.available-hour', (event) => {
-            $availableHours.find('.selected-hour').removeClass('selected-hour');
-            $(event.target).addClass('selected-hour');
+            $availableHours.find('.selected-hour').removeClass('selected-hour').attr('aria-pressed', 'false');
+            $(event.currentTarget).addClass('selected-hour').attr('aria-pressed', 'true');
+            $('#select-hour-prompt').remove();
             App.Pages.Booking.updateConfirmFrame();
         });
 

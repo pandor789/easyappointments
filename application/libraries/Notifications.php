@@ -79,6 +79,7 @@ class Notifications
         array $settings,
         bool $manage_mode = false,
     ): bool {
+        if (!empty($appointment['is_unavailability'])) return true;
         $failed = false;
         try {
             $current_language = config('language');
@@ -121,7 +122,7 @@ class Notifications
             }
 
             // Notify provider.
-            $send_provider = filter_var(
+            $send_provider = !empty($provider['email']) && filter_var(
                 $this->CI->providers_model->get_setting($provider['id'], 'notifications'),
                 FILTER_VALIDATE_BOOLEAN,
             );
@@ -143,7 +144,9 @@ class Notifications
                         $message,
                         $provider_link,
                         $provider['email'],
-                        $ics_stream,
+                        // Baikal already has the provider's appointment: avoid
+                        // a second calendar invitation for that same provider.
+                        !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                         $provider['timezone'],
                     );
                 } catch (Throwable $e) {
@@ -176,7 +179,7 @@ class Notifications
                         $message,
                         $provider_link,
                         $admin['email'],
-                        $ics_stream,
+                        !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                         $admin['timezone'],
                     );
                 } catch (Throwable $e) {
@@ -213,7 +216,7 @@ class Notifications
                         $message,
                         $provider_link,
                         $secretary['email'],
-                        $ics_stream,
+                        !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                         $secretary['timezone'],
                     );
                 } catch (Throwable $e) {
@@ -263,12 +266,13 @@ class Notifications
         array $settings,
         string $cancellation_reason = '',
     ): bool {
+        if (!empty($appointment['is_unavailability'])) return true;
         $failed = false;
         try {
             $current_language = config('language');
 
             // Notify provider.
-            $send_provider = filter_var(
+            $send_provider = !empty($provider['email']) && filter_var(
                 $this->CI->providers_model->get_setting($provider['id'], 'notifications'),
                 FILTER_VALIDATE_BOOLEAN,
             );
