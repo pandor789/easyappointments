@@ -435,6 +435,11 @@ class Baikal_acceptance extends EA_Controller
         $result = $post('caldav_settings/held_check', ['provider_id' => $pid, 'journal_id' => $entries[$id]['id']]);
         $this->verify($result['remote']['state'] === 'same_revision' &&
             $result['remote']['start'] === $block['start_datetime'], 'Exact remote revision comparison failed.');
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-held-audit.cjs') .
+                ' ' . (int) $entries[$id]['id'], $exit);
+            $this->verify($exit === 0, 'Real browser held audit failed.');
+        }
         $rejected = false;
         try {
             Caldav_held_review::checkRemote($provider, $entries[999998]['id']);
