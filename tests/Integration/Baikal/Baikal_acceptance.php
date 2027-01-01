@@ -133,8 +133,8 @@ class Baikal_acceptance extends EA_Controller
     {
         $response = $this->remote->get($href);
         $calendar = Reader::read((string) $response->getBody());
-        $calendar->VEVENT->DTSTART->setDateTime(new DateTimeImmutable($start, $this->today->getTimezone())->setTimezone(new DateTimeZone('UTC')));
-        $calendar->VEVENT->DTEND->setDateTime(new DateTimeImmutable($end, $this->today->getTimezone())->setTimezone(new DateTimeZone('UTC')));
+        $calendar->VEVENT->DTSTART->setDateTime((new DateTimeImmutable($start, $this->today->getTimezone()))->setTimezone(new DateTimeZone('UTC')));
+        $calendar->VEVENT->DTEND->setDateTime((new DateTimeImmutable($end, $this->today->getTimezone()))->setTimezone(new DateTimeZone('UTC')));
         $calendar->VEVENT->SEQUENCE = ((int) (string) ($calendar->VEVENT->SEQUENCE ?? '0')) + 1;
         $this->put($href, $calendar->serialize(), $response->getHeaderLine('ETag'));
     }
