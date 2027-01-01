@@ -12,6 +12,7 @@ on:
       - lab/calendar-privacy-timezone-v1
       - lab/booking-lifecycle-v1
       - lab/owavi-v4
+      - lab/owavi-agenda-v5
 permissions:
   contents: read
 jobs:

@@ -62,6 +62,13 @@ const cfg = $('portal-data') ? JSON.parse($('portal-data').textContent) : window
 let step=0, selected=null, first=[], dayInView='', month='', min='', max='', revision=0, busy=false;
 let entries=new Map(), byDate=new Map(), service;
 const params=new URLSearchParams(location.search);
+if(cfg.manage){
+ params.set('service',cfg.manage.service);
+ params.set('provider',cfg.manage.provider);
+ $('cancel-open').onclick=()=>$('cancel-dialog').showModal();
+ $('cancel-back').onclick=()=>$('cancel-dialog').close();
+ $('cancel-dialog').querySelector('form').onsubmit=()=>{$('cancel-dialog').querySelector('[type=submit]').disabled=true;};
+}
 const list=(select,rows)=>select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)));
 const serviceSelect=$('service'), providerSelect=$('provider');
 const providers=cfg.providers.filter(p=>p.services?.length);
@@ -94,7 +101,7 @@ function show(n){
 function updateFormat(){
  const video=cfg.jitsi || service.meeting_mode==='video' ||
   (service.meeting_mode==='choice'&&document.querySelector('[name=meeting]:checked').value==='video');
- $('format').textContent=video?'Visioconférence':'Sur place';
+ $('format').textContent=video?'Visioconférence':'En Présentiel';
  const icon=document.querySelector('.facts .video');
  if(!video) icon.innerHTML='<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0"/><circle cx="12" cy="10" r="2.6"/>';
  else icon.innerHTML='<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4z"/>';
@@ -108,6 +115,7 @@ async function post(url,body){
 }
 function load(ym,quick){
  const args={service:serviceSelect.value,provider:providerSelect.value,zone:zones.value,month:ym,quick:quick?'1':'0'};
+ if(cfg.manage)args.appointment_hash=cfg.manage.hash;
  return cfg.preview ? cfg.load(args) : post(cfg.slotsUrl,args);
 }
 function pickDay(date){
@@ -194,7 +202,7 @@ async function readAvailability(full=false,ym='',keep=false){
   if(desired&&!selected)notice('Ce créneau n’est plus disponible. Choisissez un autre horaire.');
   else notice(empty?(full?'Aucun créneau disponible ce mois-ci.':'Aucun créneau proche. Consultez les autres dates.'):'');
  }catch(e){
-  if(serial===revision)notice('Impossible de vérifier les disponibilités. Réessayez ou utilisez la version classique.',true);
+  if(serial===revision)notice('Impossible de vérifier les disponibilités. Réessayez dans quelques instants.',true);
  }finally{
   if(serial===revision){$('schedule').setAttribute('aria-busy','false');sync();}
  }
@@ -277,6 +285,10 @@ async function book(){
  };
  const appointment={id_users_provider:slot.provider,id_services:service.id,start_datetime:slot.start,
   end_datetime:slot.end,notes:topic||'',owavi_organisation:org};
+ if(cfg.manage){
+  values['post_data[manage_mode]']='1'; values['post_data[appointment_hash]']=cfg.manage.hash;
+  appointment.id=cfg.manage.id;
+ }
  for(const [type,obj] of Object.entries({appointment,customer}))
   for(const [k,v] of Object.entries(obj))values['post_data['+type+']['+k+']']=v;
  for(const c of all('#checks input[type=checkbox]'))values['post_data['+c.name+']']=c.checked?'1':'0';
@@ -290,7 +302,7 @@ async function book(){
   }
   if(!result.appointment_hash)throw Error('response');
   const success=cfg.confirmationUrl.replace(/\/$/,'')+'/'+encodeURIComponent(result.appointment_hash);
-  leaving=true;window.location.replace(success+'?owavi=1&zone='+encodeURIComponent(zones.value));
+  leaving=true;window.location.replace(success+'?zone='+encodeURIComponent(zones.value));
  }catch(e){
   leaving=false;refreshCaptcha();
   failure('Réservation non confirmée. Vérifiez vos messages et les disponibilités avant de recommencer.');
@@ -319,6 +331,14 @@ else if(params.get('provider')){
  if(match)serviceSelect.value=match.id;
 }
 addFields();
+if(cfg.manage){
+ if(known.has(cfg.manage.zone))zones.value=cfg.manage.zone;
+ const form=$('details').elements;
+ for(const [name,value] of Object.entries(cfg.manage.contact))if(form.namedItem(name))form.namedItem(name).value=value||'';
+ form.namedItem('org').value=cfg.manage.org;
+ if(form.namedItem('topic'))form.namedItem('topic').value=cfg.manage.topic;
+ if(cfg.manage.video)document.querySelector('[name=meeting][value=video]').checked=true;
+}
 serviceSelect.onchange=()=>selectService();
 providerSelect.onchange=()=>readAvailability();
 $('formatBox').onchange=updateFormat;

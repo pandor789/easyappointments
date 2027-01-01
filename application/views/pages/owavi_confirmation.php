@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#f4f8fc">
 <meta name="referrer" content="no-referrer">
 <title>OWAVI · Réserver un rendez-vous</title>
-<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSI+CiA8cGF0aCBmaWxsPSIjMTM1RUVDIiBkPSJNMiAyNWEyMiAyMiAwIDAgMSA0My03QzMwIDkgMjIgMzggMiAyNVoiLz4KIDxwYXRoIGZpbGw9IiMwNTlGQjciIGQ9Ik0zIDMwYzIwIDEwIDMwLTE5IDQzLThhMjIgMjIgMCAwIDEtNDMgOFoiLz4KIDxwYXRoIGZpbGw9IiMwMjRERDMiIGQ9Ik0xMiA0MmMxNyAyIDIyLTE4IDM0LTE4YTIyIDIyIDAgMCAxLTM0IDE4WiIvPgo8L3N2Zz4K">
+<link rel="icon" type="image/png" href="<?= e(asset_url('assets/img/logo.png')) ?>">
 <link rel="stylesheet" href="<?= e(asset_url('assets/owavi/owavi-v4.min.css')) ?>">
 </head>
 <body>
@@ -17,7 +17,7 @@
 </header>
 <?php $details=vars('confirmation_details'); $start=vars('owavi_start'); $end=vars('owavi_end'); ?>
 <main id="completed">
-    <aside><div class="overline">Votre rendez-vous</div><h1><?= e($details['service']) ?></h1></aside>
+    <aside><div class="overline">Prise de rendez-vous</div><h1><?= e($details['service']) ?></h1></aside>
     <div class="content">
         <div class="stamp">✓</div>
         <h2>Votre rendez-vous est confirmé</h2>
@@ -38,5 +38,5 @@
         <p id="farewell">Les idées prennent forme au fil des échanges.</p>
     </div>
 </main>
-<footer><a href="<?= e(site_url('booking').'?owavi=1') ?>">Retour à la réservation</a></footer>
+<footer><a href="<?= e(site_url('booking')) ?>">Retour à la réservation</a></footer>
 </div></body></html>

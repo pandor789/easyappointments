@@ -638,10 +638,9 @@ body .modal.full-screen .modal-push {
     padding-inline: .7rem !important;
     background: #1857ae !important;
     min-height: 48px;
-    #header-logo { order: 2; margin: 0 0 0 auto; }
+    #header-logo { order: 2; margin: 0 0 0 auto; display: flex; align-items: center; gap: .52rem; white-space: nowrap; overflow: visible; font-size: .96rem; }
     #header-logo img { width: 36px !important; height: 36px !important; border-radius: 6px; }
-    #header-logo h6 { font-size: 13px !important; margin: 3px 0 !important; }
-    #header-logo small { color: #d6e8ff !important; font-size: 11px !important; }
+    @media (max-width: 380px) { #header-logo { font-size: .84rem; gap: .36rem; } }
     #header-menu .nav-link { padding: .8rem .85rem !important; font-weight: 500 !important; }
     #header-menu .nav-item { border-radius: 8px; }
     .navbar-toggler { order: 1; }

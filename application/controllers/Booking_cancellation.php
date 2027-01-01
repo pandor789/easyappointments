@@ -97,7 +97,7 @@ class Booking_cancellation extends EA_Controller
                     'display_login_button' => setting('display_login_button'),
                 ]);
 
-                $this->load->view('pages/booking_message');
+                $this->load->view('pages/owavi_message');
 
                 return;
             }
@@ -106,6 +106,13 @@ class Booking_cancellation extends EA_Controller
 
             $provider = $this->providers_model->find($appointment['id_users_provider']);
 
+            $timezone = new DateTimeZone($provider['timezone']);
+            if (new DateTimeImmutable($appointment['start_datetime'], $timezone) <
+                (new DateTimeImmutable('now', $timezone))->modify('+' . (int) setting('book_advance_timeout') . ' minutes')) {
+                html_vars(['message_title'=>lang('appointment_locked'), 'message_text'=>'Le délai d’annulation est dépassé. Veuillez contacter votre interlocuteur.']);
+                $this->load->view('pages/owavi_message');
+                return;
+            }
             $customer = $this->customers_model->find($appointment['id_users_customer']);
 
             $service = $this->services_model->find($appointment['id_services']);
@@ -146,7 +153,8 @@ class Booking_cancellation extends EA_Controller
                 'matomo_analytics_site_id' => setting('matomo_analytics_site_id'),
             ]);
 
-            $this->load->view('pages/booking_cancellation');
+            html_vars(['message_title'=>lang('appointment_cancelled_title'), 'message_text'=>lang('appointment_cancelled'), 'cancelled'=>true]);
+            $this->load->view('pages/owavi_message');
         } catch (Throwable $e) {
             log_message('error', 'Booking Cancellation Exception: ' . $e->getMessage());
 
@@ -164,7 +172,7 @@ class Booking_cancellation extends EA_Controller
                 'display_login_button' => setting('display_login_button'),
             ]);
 
-            $this->load->view('pages/booking_message');
+            $this->load->view('pages/owavi_message');
         }
     }
 

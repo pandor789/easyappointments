@@ -257,3 +257,14 @@ footer a:hover{text-decoration:underline}
 #book[aria-busy=true]{background:#415875;cursor:progress}
 #days .day:disabled{color:#697e96}
 #checks details a{overflow-wrap:anywhere}
+
+.manage-booking { border-radius: 16px; padding: 1rem 1.15rem; background: #edf5ff; margin:0 0 1.5rem; color:#183e69; }
+.manage-booking summary { font-size: .98rem; font-weight: 650; cursor:pointer; }
+.manage-booking p { font-size:.92rem; margin:.5rem 0; line-height:1.55; }
+.manage-booking .cancel-action { color:#b02738; padding:.45rem 0; }
+#cancel-dialog { color:#142c4d; max-width:min(460px,94vw); border:none; margin:auto; border-radius: 24px; padding:1.65rem; }
+#cancel-dialog form { display:grid; gap:.9rem; }
+#cancel-dialog::backdrop { background:#112d5366; }
+#cancel-dialog .primary { background:#ae2036; }
+#cancel-dialog .back { justify-content:center; }
+footer:empty {display:none}

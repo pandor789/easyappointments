@@ -111,7 +111,7 @@ class Booking_settings extends EA_Controller
                 $name = $candidate['name'] ?? '';
                 if ($name === 'owavi_mirotalk_base') {
                     $candidate['value'] = Mirotalk_booking::base((string) $candidate['value']);
-                } elseif (in_array($name, ['owavi_mirotalk_enabled','owavi_portal_enabled'], true)) {
+                } elseif ($name === 'owavi_mirotalk_enabled') {
                     if (!in_array((string) $candidate['value'], ['0','1'], true)) throw new InvalidArgumentException('Invalid MiroTalk switch.');
                 } elseif (str_starts_with($name, 'owavi_mirotalk_service_')) {
                     if (!preg_match('/^owavi_mirotalk_service_[1-9][0-9]*$/D', $name) ||

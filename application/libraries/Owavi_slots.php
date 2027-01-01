@@ -16,7 +16,7 @@ final class Owavi_slots
         return [$services[$sid], $providers];
     }
 
-    public function available(int $sid, int $pid, string $tz, string $ym, bool $quick): array
+    public function available(int $sid, int $pid, string $tz, string $ym, bool $quick, ?int $exclude = null): array
     {
         [$service,$providers] = $this->catalog($sid,$pid);
         $zone = new DateTimeZone($tz);
@@ -38,7 +38,7 @@ final class Owavi_slots
             for ($day=$start; $day < $until; $day=$day->modify('+1 day')) {
                 $date = $day->format('Y-m-d');
                 $added = false;
-                foreach ($this->app->availability->get_available_hours($date,$service,$provider) as $hour) {
+                foreach ($this->app->availability->get_available_hours($date,$service,$provider,$exclude) as $hour) {
                     $when = new DateTimeImmutable($date . ' ' . $hour, $localZone);
                     if ($when < $first || $when >= $end || $when->format('H:i') !== $hour) continue;
                     $finish = $when->add(new DateInterval('PT' . (int) $service['duration'] . 'M'));

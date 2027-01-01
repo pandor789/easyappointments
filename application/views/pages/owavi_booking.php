@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#f4f8fc">
 <meta name="referrer" content="no-referrer">
 <title>OWAVI · Réserver un rendez-vous</title>
-<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSI+CiA8cGF0aCBmaWxsPSIjMTM1RUVDIiBkPSJNMiAyNWEyMiAyMiAwIDAgMSA0My03QzMwIDkgMjIgMzggMiAyNVoiLz4KIDxwYXRoIGZpbGw9IiMwNTlGQjciIGQ9Ik0zIDMwYzIwIDEwIDMwLTE5IDQzLThhMjIgMjIgMCAwIDEtNDMgOFoiLz4KIDxwYXRoIGZpbGw9IiMwMjRERDMiIGQ9Ik0xMiA0MmMxNyAyIDIyLTE4IDM0LTE4YTIyIDIyIDAgMCAxLTM0IDE4WiIvPgo8L3N2Zz4K">
+<link rel="icon" type="image/png" href="<?= e(asset_url('assets/img/logo.png')) ?>">
 <link rel="stylesheet" href="<?= e(asset_url('assets/owavi/owavi-v4.min.css')) ?>">
 </head>
 <body>
@@ -17,7 +17,7 @@
 </header>
 <main>
   <aside>
-    <div class="overline">Votre rendez-vous</div>
+    <div class="overline">Prise de rendez-vous</div>
     <h1 id="serviceName">Votre échange</h1>
     <div class="facts">
       <div><svg class="icon clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.3"/><path d="M12 6.7V12l3.6 2.2"/></svg><span id="duration"></span></div>
@@ -26,6 +26,27 @@
     </div>
   </aside>
   <div class="content">
+    <?php $managed = vars('manage_mode') ? vars('appointment_data') : null;
+    if ($managed):
+        $local = new DateTimeZone(vars('provider_data')['timezone']);
+        $zone = new DateTimeZone(vars('customer_data')['timezone'] ?: $local->getName());
+        $original = (new DateTimeImmutable($managed['start_datetime'], $local))->setTimezone($zone); ?>
+        <details id="manage-booking" class="manage-booking" open>
+            <summary>Rendez-vous du <?= e($original->format('d/m/Y à H:i')) ?> · <?= e($zone->getName()) ?></summary>
+            <p>Pour le déplacer, choisissez un nouveau créneau ci-dessous.</p>
+            <button type="button" class="link cancel-action" id="cancel-open">Annuler le rendez-vous</button>
+            <dialog id="cancel-dialog" aria-labelledby="cancel-heading">
+                <form method="post" action="<?= e(site_url('booking_cancellation/of/'.$managed['hash'])) ?>">
+                    <input type="hidden" name="csrf_token" value="<?= e(vars('csrf_token')) ?>">
+                    <input type="hidden" name="cancellation_reason" value="Annulation demandée par la personne ayant réservé.">
+                    <h2 id="cancel-heading">Annuler ce rendez-vous ?</h2>
+                    <p>Le créneau du <?= e($original->format('d/m/Y à H:i')) ?> sera libéré.</p>
+                    <button class="back" type="button" id="cancel-back" autofocus>Conserver le rendez-vous</button>
+                    <button type="submit" class="primary">Confirmer l’annulation</button>
+                </form>
+            </dialog>
+        </details>
+    <?php endif; ?>
     <ol class="steps" aria-label="Étapes de la réservation">
       <li aria-current="step"><span class="num">1</span><span class="step-name">Créneau</span></li>
       <li><span class="num">2</span><span class="step-name">Coordonnées</span></li>
@@ -39,7 +60,7 @@
         <label id="serviceBox" hidden>Prestation<select id="service"></select></label>
         <label id="providerBox" hidden>Interlocuteur<select id="provider"></select></label>
         <fieldset id="formatBox" hidden><legend>Modalité</legend><div class="modes">
-          <label><input type="radio" name="meeting" value="onsite" checked>Sur place</label>
+          <label><input type="radio" name="meeting" value="onsite" checked>En Présentiel</label>
           <label><input type="radio" name="meeting" value="video">Visioconférence</label>
         </div></fieldset>
       </div>
@@ -129,17 +150,15 @@
       <p role="alert" class="notice" id="bookingError" tabindex="-1" hidden></p>
       <div class="actions">
         <button type="button" class="back" id="back2" ><svg class="icon back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12H4M11 5l-7 7 7 7"/></svg>Retour</button>
-        <button type="button" class="primary" id="book">Confirmer le rendez-vous <svg class="icon check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></button>
+        <button type="button" class="primary" id="book"><?= $managed ? "Enregistrer la modification" : "Confirmer le rendez-vous" ?> <svg class="icon check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></button>
       </div>
     </section>
   </div>
 </main>
 <footer>
-<?php if (vars('display_login_button')): ?><a href="<?= e(site_url(session('user_id') ? 'calendar' : 'login')) ?>">Espace professionnel</a><?php endif; ?>
 <?php if (vars('legal_notice_url')): ?><a href="<?= e(vars('legal_notice_url')) ?>" target="_blank" rel="noopener">Mentions légales</a><?php endif; ?>
 <?php if (vars('imprint_url')): ?><a href="<?= e(vars('imprint_url')) ?>" target="_blank" rel="noopener">Informations légales</a><?php endif; ?>
 <?php if (vars('display_cookie_notice')): ?><details><summary>Cookies</summary><?= pure_html(vars('cookie_notice_content')) ?></details><?php endif; ?>
-<a href="<?= e(site_url('booking').'?owavi=0') ?>">Version classique</a>
 </footer>
 </div>
 <?php
@@ -153,6 +172,13 @@ for ($i=1;$i<=5;$i++) {
         setting('label_custom_field_'.$i) ?: 'Champ '.$i,(bool) setting('require_custom_field_'.$i)];
 }
 $options = [
+    'manage'=>$managed ? [
+        'id'=>(int)$managed['id'], 'hash'=>$managed['hash'], 'service'=>(int)$managed['id_services'],
+        'provider'=>(int)$managed['id_users_provider'], 'org'=>$managed['owavi_organisation'] ?? '',
+        'topic'=>vars('display_notes') ? ($managed['notes'] ?? '') : '',
+        'video'=>!empty($managed['meeting_link']), 'zone'=>$zone->getName(),
+        'contact'=>array_intersect_key(vars('customer_data'),array_flip(array_column($fields,0)))
+    ] : null,
     'services'=>array_map(static fn($s)=>array_intersect_key($s,array_flip(['id','name','duration','meeting_mode','price','currency','location'])), vars('available_services')),
     'providers'=>array_map(static fn($p)=>array_intersect_key($p,array_flip(['id','first_name','last_name','services'])), vars('available_providers')),
     'any'=>(bool) vars('display_any_provider'), 'fields'=>$fields, 'displayNotes'=>(bool) vars('display_notes'),

@@ -292,13 +292,8 @@
 
                         <?php $fr = config('language') === 'french'; ?>
                         <section class="border rounded-3 p-3 mb-4" id="owavi-portal-settings">
-                            <h5><?= $fr ? 'Portail de réservation OWAVI' : 'OWAVI booking portal' ?></h5>
-                            <div class="form-check form-switch mb-2">
-                                <input class="form-check-input" type="checkbox" data-field="owavi_portal_enabled" id="owavi-portal-enabled">
-                                <label for="owavi-portal-enabled" class="form-check-label"><?= $fr ? 'Utiliser le parcours OWAVI en trois étapes pour les nouvelles réservations' : 'Use the three-step French OWAVI flow for new bookings' ?></label>
-                            </div>
-                            <a href="<?= e(site_url('booking').'?owavi=1') ?>" target="_blank" rel="noopener"><?= $fr ? 'Ouvrir OWAVI avec les disponibilités réelles' : 'Open OWAVI with real availability' ?></a>
-                            · <a href="<?= e(site_url('booking').'?owavi=0') ?>" target="_blank" rel="noopener"><?= $fr ? 'Parcours classique' : 'Classic booking' ?></a>
+                            <h5><?= $fr ? 'Prise de rendez-vous' : 'Booking portal' ?></h5>
+                            <a class="btn btn-outline-primary" href="<?= e(site_url('booking')) ?>" target="_blank" rel="noopener"><?= $fr ? 'Ouvrir le portail de réservation' : 'Open booking portal' ?></a>
                         </section>
                         <section class="border rounded-3 p-3 mb-4" id="mirotalk-booking-settings">
                             <?php $fr = config('language') === 'french'; ?>
