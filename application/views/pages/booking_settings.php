@@ -290,6 +290,29 @@
                         </div>
 
 
+                        <section class="border rounded-3 p-3 mb-4" id="mirotalk-booking-settings">
+                            <?php $fr = config('language') === 'french'; ?>
+                            <h5 class="mb-3"><?= $fr ? 'Format des rendez-vous · MiroTalk' : 'Appointment format · MiroTalk' ?></h5>
+                            <div class="form-check form-switch mb-3">
+                                <input class="form-check-input" type="checkbox" id="mirotalk-enabled" data-field="owavi_mirotalk_enabled">
+                                <label class="form-check-label" for="mirotalk-enabled"><?= $fr ? 'Proposer la visioconférence sur le portail' : 'Offer video meetings in the booking portal' ?></label>
+                            </div>
+                            <label class="form-label" for="mirotalk-base"><?= $fr ? 'Adresse du serveur MiroTalk' : 'MiroTalk server address' ?></label>
+                            <input type="url" class="form-control mb-3" id="mirotalk-base" data-field="owavi_mirotalk_base" value="https://visioconf.owavi.com">
+                            <p class="form-text"><?= $fr ? 'Un lien de salle privé et aléatoire est créé uniquement pour un rendez-vous en visio. Il reste stable lors des reports.' : 'An opaque room link is created only for a video appointment and retained on rescheduling.' ?></p>
+                            <?php foreach (vars('mirotalk_services') as $service): ?>
+                                <div class="row align-items-center g-2 mb-2">
+                                    <label class="col-md-6 form-label mb-0" for="mirotalk-service-<?= (int) $service['id'] ?>"><?= e($service['name']) ?></label>
+                                    <div class="col-md-6">
+                                        <select class="form-select" id="mirotalk-service-<?= (int) $service['id'] ?>" data-field="owavi_mirotalk_service_<?= (int) $service['id'] ?>">
+                                            <option value="onsite"><?= $fr ? 'Présentiel uniquement' : 'On-site only' ?></option>
+                                            <option value="choice"><?= $fr ? 'Au choix du client' : 'Customer chooses' ?></option>
+                                            <option value="video"><?= $fr ? 'Visioconférence uniquement' : 'Video only' ?></option>
+                                        </select>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </section>
                         <h5 class="mb-3 fw-light">
                             <?= lang('options') ?>
                         </h5>

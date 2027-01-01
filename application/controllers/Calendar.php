@@ -546,6 +546,7 @@ class Calendar extends EA_Controller
             $appointment = $this->appointments_model->find($appointment_id);
 
             $this->check_event_permissions((int) $appointment['id_users_provider']);
+            authorize_event_write((int) $appointment_id, null);
 
             $provider = $this->providers_model->find($appointment['id_users_provider']);
             $customer = $this->customers_model->find($appointment['id_users_customer']);

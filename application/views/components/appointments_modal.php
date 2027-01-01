@@ -357,8 +357,12 @@
                 </form>
             </div>
 
-            <div class="modal-footer">
-
+            <div class="modal-footer justify-content-center gap-2">
+                <?php if (can('delete', PRIV_APPOINTMENTS)): ?>
+                    <button type="button" id="delete-appointment-in-modal" class="btn btn-outline-danger d-none">
+                        <i class="fas fa-trash me-2"></i><?= lang('delete') ?>
+                    </button>
+                <?php endif; ?>
                 <button class="btn btn-outline-secondary" data-bs-dismiss="modal">
                     <?= lang('cancel') ?>
                 </button>

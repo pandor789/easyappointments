@@ -224,8 +224,9 @@ App.Pages.Booking = (function () {
             }
 
             if (
-                (selectedServiceId && selectedProviderId) ||
-                (vars('available_services').length === 1 && vars('available_providers').length === 1)
+                ((selectedServiceId && selectedProviderId) ||
+                (vars('available_services').length === 1 && vars('available_providers').length === 1)) &&
+                !vars('available_services').some(s => s.meeting_mode === 'choice')
             ) {
                 if (!selectedServiceId) {
                     $selectService.val(vars('available_services')[0].id).trigger('change');
@@ -333,7 +334,21 @@ App.Pages.Booking = (function () {
     /**
      * Add the page event listeners.
      */
+    function updateMeetingFormat() {
+        const service = vars('available_services').find(s => Number(s.id) === Number($selectService.val()));
+        const mode = service?.meeting_mode || 'onsite';
+        $('#meeting-format-fieldset').toggleClass('d-none', mode === 'onsite');
+        $('#meeting-format-onsite-label').toggleClass('d-none', mode === 'video');
+        const $options = $('input[name="meeting-format"]');
+        if (mode === 'video') $options.filter('[value="video"]').prop('checked', true);
+        else if (mode === 'onsite') $options.filter('[value="onsite"]').prop('checked', true);
+        else if (manageMode && vars('appointment_data')?.meeting_link && Number(vars('appointment_data').id_services) === Number(service.id)) {
+            $options.filter('[value="video"]').prop('checked', true);
+        } else $options.filter('[value="onsite"]').prop('checked', true);
+    }
+
     function addEventListeners() {
+        $('input[name="meeting-format"]').on('change', () => App.Pages.Booking.updateConfirmFrame());
         /**
          * Event: Timezone "Changed"
          */
@@ -368,6 +383,7 @@ App.Pages.Booking = (function () {
          */
         $selectService.on('change', (event) => {
             clearServiceAndProviderPrompt();
+            updateMeetingFormat();
 
             const $target = $(event.target);
             const serviceId = $selectService.val();
@@ -790,6 +806,10 @@ App.Pages.Booking = (function () {
                     <i class="fas fa-globe me-2"></i>
                     ${App.Utils.String.escapeHtml(timezoneOptionText)}
                 </div> 
+                <div class="mb-2" ${(service.meeting_mode || 'onsite') === 'onsite' ? 'hidden' : ''}>
+                    <i class="fas fa-video me-2"></i>
+                    ${App.Utils.String.escapeHtml($('input[name="meeting-format"]:checked').siblings('span').text().trim())}
+                </div>
                 <div class="mb-2" ${!Number(service.price) ? 'hidden' : ''}>
                     <i class="fas fa-cash-register me-2"></i>
                     ${Number(service.price).toFixed(2)} ${App.Utils.String.escapeHtml(service.currency)}
@@ -874,6 +894,8 @@ App.Pages.Booking = (function () {
             id_services: $selectService.val(),
         };
 
+        const meetingMode = service.meeting_mode || 'onsite';
+        if (meetingMode !== 'onsite') data.meeting_format = meetingMode === 'video' ? 'video' : $('input[name="meeting-format"]:checked').val();
         data.manage_mode = Number(manageMode);
 
         if (manageMode) {

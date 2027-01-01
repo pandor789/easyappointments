@@ -80,3 +80,13 @@
 #book-appointment-wizard .flatpickr-calendar.inline {
     margin: auto;
 }
+
+/* LAB: retain the existing wizard and availability logic, improve spacing and focus. */
+#book-appointment-wizard { border-radius: 1rem; }
+#book-appointment-wizard .frame-container { min-height: 0 !important; }
+#book-appointment-wizard .frame-title { font-weight: 600 !important; margin-top: 1rem !important; }
+#book-appointment-wizard .command-buttons { justify-content: center !important; gap: .75rem; }
+#book-appointment-wizard .command-buttons > span:empty { display: none; }
+#book-appointment-wizard .command-buttons .btn { border-radius: .65rem; padding: .65rem 1.15rem; }
+#book-appointment-wizard #available-hours .available-hour { min-height: 44px; border-radius: .65rem; }
+#book-appointment-wizard #meeting-format-fieldset .form-check { min-height: 44px; padding-top: .5rem; }

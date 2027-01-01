@@ -9,23 +9,21 @@
 ?>
 
 <div id="frame-footer" class="p-3 text-center border-top">
-    <small class="d-block d-md-flex">
-        <span class="footer-powered-by small d-block w-100 w-md-50 text-center text-md-start p-1 pe-md-0">
-            Powered By
-            <a href="https://easyappointments.org" target="_blank">Easy!Appointments</a>
+    <small class="d-flex flex-wrap justify-content-center align-items-center gap-2">
+        <span class="small text-center p-1">
 
             <?php if (!empty($legal_notice_url)): ?>
-                <span>|</span>
+                
                 <a href="<?= e($legal_notice_url) ?>" target="_blank"><?= lang('legal_notice') ?></a>
             <?php endif; ?>
 
             <?php if (!empty($imprint_url)): ?>
-                <span>|</span>
+                
                 <a href="<?= e($imprint_url) ?>" target="_blank"><?= lang('imprint') ?></a>
             <?php endif; ?>
         </span>
 
-        <span class="footer-options d-block w-100 w-md-50 text-center text-md-end">
+        <span class="footer-options text-center">
             <span id="select-language" class="badge bg-secondary d-inline-block my-1 my-md-0 p-1" style="min-width: 100px;">
                 <i class="fas fa-language me-2"></i>
                 <?= ucfirst(config('language')) ?>

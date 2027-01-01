@@ -79,9 +79,10 @@ class Ics_file
             ->setUid($appointment['id_caldav_calendar'] ?: $this->generate_uid($appointment['id']))
             ->setSequence($this->generate_sequence($appointment['update_datetime'] ?? null));
 
-        if (!empty($service['location'])) {
+        $appointment_location = $appointment['location'] ?? $service['location'] ?? '';
+        if (!empty($appointment_location)) {
             $location = new Location();
-            $location->setName((string) $service['location']);
+            $location->setName((string) $appointment_location);
             $event->addLocation($location);
         }
 
@@ -240,6 +241,29 @@ class Ics_file
         $calendarExport->addCalendar($calendar);
 
         return $calendarExport->getStream();
+    }
+
+    /** Importable personal calendar item: no invitations, contact data or mail alarms. */
+    public function download_stream(array $appointment, array $service, array $provider): string
+    {
+        $zone = new DateTimeZone($provider['timezone']);
+        $start = (new DateTimeImmutable($appointment['start_datetime'], $zone))->setTimezone(new DateTimeZone('UTC'));
+        $end = (new DateTimeImmutable($appointment['end_datetime'], $zone))->setTimezone(new DateTimeZone('UTC'));
+        $calendar = new \Sabre\VObject\Component\VCalendar();
+        $event = $calendar->add('VEVENT', [
+            'UID' => $appointment['id_caldav_calendar'] ?: $this->generate_uid((int) $appointment['id']),
+            'DTSTAMP' => gmdate('Ymd\\THis\\Z'),
+            'DTSTART' => $start->format('Ymd\THis\Z'), 'DTEND' => $end->format('Ymd\THis\Z'),
+            'SEQUENCE' => $this->generate_sequence($appointment['update_datetime'] ?? null),
+            'SUMMARY' => $service['name'], 'STATUS' => 'CONFIRMED',
+        ]);
+        if (!empty($appointment['meeting_link']) && filter_var($appointment['meeting_link'], FILTER_VALIDATE_URL) &&
+            parse_url($appointment['meeting_link'], PHP_URL_SCHEME) === 'https') {
+            $event->add('URL', $appointment['meeting_link']);
+        } elseif (!empty($appointment['location'])) {
+            $event->add('LOCATION', $appointment['location']);
+        }
+        return $calendar->serialize();
     }
 
     public function generate_uid(int $db_record_id): string

@@ -605,6 +605,8 @@ class Caldav extends EA_Controller
                         'end' => $appointment['end_datetime'] ?? null,
                         'remote_start' => $row['remote_start'], 'remote_end' => $row['remote_end'],
                         'hash' => $appointment['hash'] ?? null,
+                        'can_cancel' => !empty($appointment) && can('delete', PRIV_APPOINTMENTS) &&
+                            $row['ownership'] === 'owned' && ($row['record_kind'] ?? '') === 'appointment',
                     ];
                 }
             }

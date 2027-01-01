@@ -73,7 +73,37 @@ App.Components.AppointmentsModal = (function () {
     /**
      * Add the component event listeners.
      */
+    // A deletion through any calendar control uses the verified notification path.
+    function cancelAppointment(id, done, control = null) {
+        if (!Number.isInteger(Number(id)) || Number(id) <= 0 ||
+            !vars('privileges')?.appointments?.delete) return;
+        const fr = lang('delete') === 'Supprimer';
+        const question = fr
+            ? 'Annuler définitivement ce rendez-vous et notifier le client et le prestataire selon leurs préférences ?'
+            : 'Cancel this appointment and notify the customer and provider according to their notification settings?';
+        if (!window.confirm(question)) return;
+        if (control) $(control).prop('disabled', true);
+        App.Http.Calendar.deleteAppointment(Number(id), '', true)
+            .done(response => {
+                if (response?.success) {
+                    if (done) done();
+                    App.Layouts.Backend.displayNotification(fr
+                        ? 'Annulation enregistrée. Notifications en traitement.'
+                        : 'Cancellation recorded. Notifications are being processed.');
+                }
+            }).always(() => { if (control) $(control).prop('disabled', false); });
+    }
+
     function addEventListeners() {
+        const $delete = $('#delete-appointment-in-modal');
+        $appointmentsModal.on('show.bs.modal', () => {
+            $delete.toggleClass('d-none', !Number($appointmentId.val()) || !vars('privileges')?.appointments?.delete);
+        });
+        $delete.on('click', () => cancelAppointment(Number($appointmentId.val()), () => {
+            $appointmentsModal.modal('hide');
+            $reloadAppointments.trigger('click');
+            $selectFilterItem.trigger('caldav-conflicts-changed');
+        }, $delete));
         /**
          * Event: Invalid Field "Input"
          *
@@ -688,5 +718,6 @@ App.Components.AppointmentsModal = (function () {
     return {
         resetModal,
         validateAppointmentForm,
+        cancelAppointment,
     };
 })();

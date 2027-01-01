@@ -70,7 +70,9 @@ class Google extends EA_Controller
                 throw new InvalidArgumentException('No provider ID provided.');
             }
 
+            if (!is_cli() && !can_manage_provider((int) $provider_id)) abort(403, 'Forbidden');
             $provider = $CI->providers_model->find($provider_id);
+            if (!empty($provider['settings']['caldav_sync'])) throw new RuntimeException('Google and Baikal are mutually exclusive.');
 
             // Check whether the selected provider has the Google Sync enabled.
             $google_sync = $CI->providers_model->get_setting($provider['id'], 'google_sync');
@@ -294,18 +296,7 @@ class Google extends EA_Controller
                         $google_event_end->setTimezone($provider_timezone);
                     }
 
-                    if ($local_event['is_unavailability']) {
-                        $google_event_summary = $google_event->getSummary();
-                        // Skip the synthetic "Unavailable" summary that EA itself sets when
-                        // pushing unavailabilities to Google so it doesn't get duplicated
-                        // back into the local notes/description.
-                        $google_event_notes =
-                            strcasecmp(trim((string) $google_event_summary), 'Unavailable') === 0
-                                ? (string) $google_event->getDescription()
-                                : trim($google_event_summary . ' ' . $google_event->getDescription());
-                    } else {
-                        $google_event_notes = $google_event->getDescription();
-                    }
+                    $google_event_notes = $local_event['is_unavailability'] ? '' : $local_event['notes'];
 
                     $is_different =
                         $local_event_start !== $google_event_start->getTimestamp() ||
@@ -330,14 +321,15 @@ class Google extends EA_Controller
                         throw $e;
                     }
 
+                    if (!$local_event['is_unavailability']) {
+                        // A missing remote mirror is not automatic consent to cancel a booking.
+                        throw new RuntimeException('Google appointment mirror missing; review the local booking.');
+                    }
                     $events_model->delete($local_event['id']);
-
                     $local_event['id_google_calendar'] = null;
-                } catch (Throwable) {
-                    // Appointment not found on Google Calendar, delete from Easy!Appointments.
-                    $events_model->delete($local_event['id']);
-
-                    $local_event['id_google_calendar'] = null;
+                } catch (Throwable $e) {
+                    // An unexpected API or parsing failure is never proof of absence.
+                    throw $e;
                 }
             }
 
@@ -414,22 +406,15 @@ class Google extends EA_Controller
                     continue;
                 }
 
-                // Skip the synthetic "Unavailable" summary that EA itself sets when
-                // pushing unavailabilities to Google so it doesn't get duplicated into
-                // the local notes/description.
-                $google_event_summary = $google_event->getSummary();
-                $google_event_notes =
-                    strcasecmp(trim((string) $google_event_summary), 'Unavailable') === 0
-                        ? (string) $google_event->getDescription()
-                        : trim($google_event_summary . ' ' . $google_event->getDescription());
+                // External event contents are not needed for availability.
 
                 // Record doesn't exist in the Easy!Appointments, so add the event now.
                 $local_event = [
                     'start_datetime' => $google_event_start->format('Y-m-d H:i:s'),
                     'end_datetime' => $google_event_end->format('Y-m-d H:i:s'),
                     'is_unavailability' => true,
-                    'location' => $google_event->getLocation(),
-                    'notes' => $google_event_notes,
+                    'location' => '',
+                    'notes' => '',
                     'id_users_provider' => $provider_id,
                     'id_google_calendar' => $google_event->getId(),
                     'id_users_customer' => null,
@@ -488,6 +473,12 @@ class Google extends EA_Controller
 
         if (cannot('edit', PRIV_USERS) && !is_current_provider($provider_id)) {
             show_error('Forbidden', 403);
+        }
+
+        if (!can_manage_provider((int) $provider_id) || filter_var(
+            $this->providers_model->get_setting($provider_id, 'caldav_sync'), FILTER_VALIDATE_BOOLEAN)) {
+            show_error('Google cannot be enabled while Baikal is connected for this provider.', 409);
+            return;
         }
 
         // Generate and store OAuth state parameter to prevent CSRF
@@ -564,6 +555,11 @@ class Google extends EA_Controller
                 return;
             }
 
+            if (!can_manage_provider((int) $oauth_provider_id) || filter_var(
+                $this->providers_model->get_setting($oauth_provider_id, 'caldav_sync'), FILTER_VALIDATE_BOOLEAN)) {
+                show_error('Google cannot be enabled while Baikal is connected.', 409);
+                return;
+            }
             $this->providers_model->set_setting($oauth_provider_id, 'google_sync', true);
             $this->providers_model->set_setting($oauth_provider_id, 'google_token', json_encode($token));
             $this->providers_model->set_setting($oauth_provider_id, 'google_calendar', 'primary');

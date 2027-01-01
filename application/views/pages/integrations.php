@@ -46,6 +46,22 @@
                 </div>
             </div>
 
+            <?php if (session('role_slug') === DB_SLUG_ADMIN && can('delete', PRIV_APPOINTMENTS) && can('delete', PRIV_CUSTOMERS)): ?>
+                <div class="card mb-4">
+                    <div class="card-body d-flex flex-wrap gap-3 align-items-center">
+                        <div class="flex-grow-1"><h5><?= config('language') === 'french' ? 'Gestion des données LAB' : 'LAB data maintenance' ?></h5>
+                        <p class="mb-0 text-muted"><?= config('language') === 'french' ? 'Prévisualiser l’annulation des rendez-vous et l’effacement des fiches clients.' : 'Preview appointment cancellations and customer erasure.' ?></p></div>
+                        <a class="btn btn-outline-danger" href="<?= site_url('data_maintenance') ?>"><?= config('language') === 'french' ? 'Ouvrir' : 'Open' ?></a>
+                    </div>
+                </div>
+            <?php endif; ?>
+            <div class="card mb-4" id="google-calendar-integration">
+                <div class="card-body d-flex flex-wrap gap-3 align-items-center">
+                    <div class="flex-grow-1"><h5><i class="fab fa-google me-2"></i>Google Calendar</h5>
+                    <p class="mb-0 text-muted"><?= config('language') === 'french' ? 'Intégration OAuth native. Alternative à Baïkal pour un prestataire ; pas de synchronisation simultanée.' : 'Native OAuth integration. Alternative to Baikal for a provider; not simultaneous synchronization.' ?></p></div>
+                    <a class="btn btn-outline-primary" href="<?= site_url('google_calendar_settings') ?>"><?= lang('configure') ?></a>
+                </div>
+            </div>
             <div class="row">
                 <div class="col-sm-6 mb-4">
                     <div class="card h-100">
@@ -164,28 +180,6 @@
                     </div>
                 </div>
 
-                <div class="col-sm-6 mb-4">
-                    <div class="card h-100">
-                        <div class="card-header">
-                            <h5 class="fw-light mb-0">
-                                <?= lang('google_calendar') ?>
-                            </h5>
-                        </div>
-                        <div class="card-body">
-                            <div class="mb-3 integration-info">
-                                <small>
-                                    <?= lang('google_calendar_info') ?>
-                                </small>
-                            </div>
-                        </div>
-                        <div class="card-footer border-0">
-                            <a href="<?= site_url('google_calendar_settings') ?>" class="btn btn-outline-primary w-100">
-                                <i class="fas fa-cogs me-2"></i>
-                                <?= lang('configure') ?>
-                            </a>
-                        </div>
-                    </div>
-                </div>
 
                 <div class="col-sm-6 mb-4">
                     <div class="card h-100">

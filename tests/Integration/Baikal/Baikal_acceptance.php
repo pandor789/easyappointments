@@ -54,7 +54,7 @@ class Baikal_acceptance extends EA_Controller
 
     private function day(int $days, string $time = '00:00:00'): string
     {
-        return $this->today->modify("+$days days")->format('Y-m-d') . ' ' . $time;
+        return $this->today->modify(sprintf('%+d days', $days))->format('Y-m-d') . ' ' . $time;
     }
 
     private function utc(string $local): string
@@ -1090,20 +1090,40 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($page->getStatusCode() === 200 && str_contains((string) $page->getBody(), $appointment['hash']),
             'Customer management page did not open from the email.');
         // Multiple public edits coalesce; actual external overlap prevents the confirmation.
+        setting(['owavi_mirotalk_enabled' => '1', 'owavi_mirotalk_base' => 'https://video.example.invalid',
+            'owavi_mirotalk_service_' . $service['id'] => 'choice']);
+        $room = null;
         foreach (['11', '12'] as $hour) {
             $appointment['start_datetime'] = $this->day(25, $hour . ':00:00');
             $appointment['end_datetime'] = $this->day(25, $hour . ':30:00');
             $response = $web->post('booking/register', ['form_params' => ['post_data' => [
                 'appointment' => $appointment, 'customer' => $customer, 'manage_mode' => '1',
-                'appointment_hash' => $appointment['hash'],
+                'appointment_hash' => $appointment['hash'], 'meeting_format' => 'video',
             ]]]);
             $result = json_decode((string) $response->getBody(), true);
             $this->verify($response->getStatusCode() === 200 && (int) ($result['appointment_id'] ?? 0) === $id,
                 'Public rescheduling failed: HTTP ' . $response->getStatusCode() . ' ' . substr((string) $response->getBody(), 0, 1000));
-            $this->verify($this->appointments_model->find($id)['start_datetime'] === $appointment['start_datetime'],
+            $updated = $this->appointments_model->find($id);
+            $this->verify($updated['start_datetime'] === $appointment['start_datetime'],
                 'Public rescheduling did not update the appointment.');
+            $this->verify(str_starts_with($updated['meeting_link'], 'https://video.example.invalid/join?room=owavi-') &&
+                (!$room || $room === $updated['meeting_link']), 'MiroTalk meeting room missing or changed upon reschedule.');
+            $room = $updated['meeting_link'];
         }
-        $this->passed('Customer can open the emailed link and reschedule twice via the public HTTP endpoint');
+        $confirmation = $web->get('booking_confirmation/of/' . $appointment['hash']);
+        $this->verify($confirmation->getStatusCode() === 200 && str_contains((string) $confirmation->getBody(), 'download-appointment-ics') &&
+            !str_contains((string) $confirmation->getBody(), 'Powered by'), 'Confirmation page missing ICS or retains branding.');
+        $download = $web->get('booking_confirmation/calendar/' . $appointment['hash']);
+        $downloadBody = (string) $download->getBody();
+        $this->verify($download->getStatusCode() === 200 && str_contains($download->getHeaderLine('Content-Type'), 'text/calendar') &&
+            str_contains($downloadBody, 'BEGIN:VEVENT') && !str_contains($downloadBody, 'ATTENDEE') &&
+            !str_contains($downloadBody, $customer['email']) &&
+            $web->get('booking_confirmation/calendar/000000000000')->getStatusCode() === 404,
+            'Single appointment ICS download failed or disclosed another record.');
+        $this->verify((string) Reader::read($downloadBody)->VEVENT->DTSTART === $this->utc($appointment['start_datetime']),
+            'Single appointment download timezone mismatch.');
+        setting(['owavi_mirotalk_enabled' => '0']);
+        $this->passed('Customer can open the emailed link and reschedule twice via the public HTTP endpoint; stable MiroTalk link and private individual ICS');
         $this->sync();
         $this->put('notification-conflict.ics', $this->calendar('notification-conflict-ci',
             $this->day(25, '12:00:00'), $this->day(25, '13:00:00')));
@@ -1265,6 +1285,59 @@ class Baikal_acceptance extends EA_Controller
             'Disable cancellation policy failed.');
         $this->passed('Named DAV mirror without invitations, remote move and two-read cancellation delivered verified SMTP once');
 
+        // Isolated fixture: direct conflict cancellation, then a confirmed bulk action.
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $new = fn($day, $hour) => $this->appointments_model->save([
+            'id_users_provider' => $pid, 'id_users_customer' => $customer['id'], 'id_services' => $service['id'],
+            'start_datetime' => $this->day($day, $hour . ':00:00'), 'end_datetime' => $this->day($day, $hour . ':30:00'),
+        ]);
+        $conflictId = $new(29, '09');
+        $this->sync();
+        $conflictRecord = $this->appointments_model->find($conflictId);
+        $this->remove(rawurlencode($conflictRecord['id_caldav_calendar']) . '.ics');
+        $this->sync(false, 'manual review');
+        $conflictResult = ($this->webGet)('caldav/conflicts/' . $pid);
+        $conflictRows = json_decode((string) $conflictResult->getBody(), true)['conflicts'];
+        $this->verify(in_array($conflictId, array_column(array_filter($conflictRows, fn($r) => $r['can_cancel']), 'appointment_id'), true),
+            'Owned conflict does not offer cancellation.');
+        $post('calendar/delete_appointment', ['appointment_id' => $conflictId, 'notify_users' => '1', 'cancellation_reason' => '']);
+        $this->verify(!$this->appointments_model->get(['id' => $conflictId]) && $job($conflictId)['kind'] === 'delete',
+            'Direct owned conflict cancellation did not enqueue a notification.');
+        $this->sync();
+        $futureId = $new(30, '09');
+        $pastId = $new(-1, '09');
+        $this->put('maintenance-external.ics', $this->calendar('maintenance-external', $this->day(30,'11:00:00'), $this->day(30,'12:00:00')));
+        $this->sync();
+        $externalRevision = $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag');
+        $plan = $post('data_maintenance/preview', ['kind' => 'calendar', 'provider_id' => $pid])['plan'];
+        $this->verify($plan['batch'] >= 2 && $plan['future'] >= 1 && $plan['prior'] >= 1 &&
+            $this->appointments_model->find($futureId) && $this->appointments_model->find($pastId),
+            'Calendar reset preview failed or mutated data.');
+        $result = $post('data_maintenance/execute', ['kind' => 'calendar', 'provider_id' => $pid,
+            'fingerprint' => $plan['fingerprint'], 'confirmation' => $plan['phrase']]);
+        $this->verify($result['processed'] >= 2 && !$this->appointments_model->get(['id' => $futureId]) &&
+            !$this->appointments_model->get(['id' => $pastId]) && $job($futureId)['kind'] === 'delete' && !$job($pastId) &&
+            $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision,
+            'Bulk cancellation touched an external resource or notified past appointment.');
+        $this->sync();
+        $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
+        $this->verify($purge['reason'] === 'notifications_remaining', 'Customer erasure not blocked by unsent cancellation.');
+        Appointment_notification_outbox::process($t + 3600);
+        Appointment_notification_outbox::process($t + 3630);
+        setting(['disable_booking' => '1']);
+        $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
+        $this->verify(!$purge['reason'] && $purge['batch'] > 0, 'Customer erasure not ready after settled notifications: ' . json_encode($purge));
+        $post('data_maintenance/execute', ['kind' => 'customers', 'provider_id' => 0,
+            'fingerprint' => $purge['fingerprint'], 'confirmation' => $purge['phrase']]);
+        $this->verify(!$this->customers_model->get() && $this->providers_model->find($pid) &&
+            $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision, 'Customer erasure affected non-customer data.');
+        $this->remove('maintenance-external.ics'); // disposable external resource only, to reset the fixture
+        $this->sync();
+        // Recovery stage needs one disposable customer; recreate it after testing erasure.
+        unset($customer['id']); $this->customers_model->save($customer);
+        setting(['disable_booking' => '0']);
+        $this->passed('Explicit conflict cancellation, future/past bulk plan, customer erasure gates, remote external preserved');
     }
 
     private function recoverySetup(): void

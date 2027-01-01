@@ -18,6 +18,8 @@
  *
  * @package Controllers
  */
+require_once APPPATH . 'libraries/Mirotalk_booking.php';
+
 class Booking_settings extends EA_Controller
 {
     public array $allowed_setting_fields = ['id', 'name', 'value'];
@@ -80,6 +82,7 @@ class Booking_settings extends EA_Controller
             'page_title' => lang('settings'),
             'active_menu' => PRIV_SYSTEM_SETTINGS,
             'user_display_name' => $this->accounts->get_user_display_name($user_id),
+            'mirotalk_services' => array_map(fn($service) => ['id' => (int) $service['id'], 'name' => $service['name']], $this->services_model->get()),
         ]);
 
         $this->load->view('pages/booking_settings');
@@ -103,6 +106,19 @@ class Booking_settings extends EA_Controller
 
             $settings = request('booking_settings', []);
 
+            // Validate the new operator-controlled values before any settings are written.
+            foreach ($settings as &$candidate) {
+                $name = $candidate['name'] ?? '';
+                if ($name === 'owavi_mirotalk_base') {
+                    $candidate['value'] = Mirotalk_booking::base((string) $candidate['value']);
+                } elseif ($name === 'owavi_mirotalk_enabled') {
+                    if (!in_array((string) $candidate['value'], ['0','1'], true)) throw new InvalidArgumentException('Invalid MiroTalk switch.');
+                } elseif (str_starts_with($name, 'owavi_mirotalk_service_')) {
+                    if (!preg_match('/^owavi_mirotalk_service_[1-9][0-9]*$/D', $name) ||
+                        !in_array($candidate['value'], Mirotalk_booking::MODES, true)) throw new InvalidArgumentException('Invalid meeting format.');
+                }
+            }
+            unset($candidate);
             foreach ($settings as $setting) {
                 $existing_setting = $this->settings_model->query()->where('name', $setting['name'])->get()->row_array();
 

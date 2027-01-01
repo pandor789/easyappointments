@@ -60,7 +60,7 @@ class Synchronization
     ): void {
         // Every integration gets its own try/catch, so that a failing one does not stop the rest from syncing.
 
-        if ($provider['settings']['google_sync']) {
+        if ($provider['settings']['google_sync'] && empty($provider['settings']['caldav_sync'])) {
             try {
                 $this->refresh_google_token($provider);
 
@@ -102,7 +102,7 @@ class Synchronization
      */
     public function sync_appointment_deleted(array $appointment, array $provider): void
     {
-        if ($provider['settings']['google_sync'] && !empty($appointment['id_google_calendar'])) {
+        if ($provider['settings']['google_sync'] && empty($provider['settings']['caldav_sync']) && !empty($appointment['id_google_calendar'])) {
             try {
                 $this->refresh_google_token($provider);
 
@@ -129,7 +129,7 @@ class Synchronization
      */
     public function sync_unavailability_saved(array $unavailability, array $provider): void
     {
-        if ($provider['settings']['google_sync']) {
+        if ($provider['settings']['google_sync'] && empty($provider['settings']['caldav_sync'])) {
             try {
                 $this->refresh_google_token($provider);
 
@@ -164,7 +164,7 @@ class Synchronization
      */
     public function sync_unavailability_deleted(array $unavailability, array $provider): void
     {
-        if ($provider['settings']['google_sync'] && !empty($unavailability['id_google_calendar'])) {
+        if ($provider['settings']['google_sync'] && empty($provider['settings']['caldav_sync']) && !empty($unavailability['id_google_calendar'])) {
             try {
                 $this->refresh_google_token($provider);
 

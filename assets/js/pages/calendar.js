@@ -52,6 +52,16 @@ App.Pages.Calendar = (function () {
                                 .attr('href', $conflicts.attr('data-edit-url') + '/' + encodeURIComponent(conflict.hash))
                                 .text($conflicts.attr('data-edit-label'))
                                 .appendTo($item);
+                            if (conflict.can_cancel && vars('privileges')?.appointments?.delete) {
+                                $('<button>', {type:'button', class:'btn btn-sm btn-outline-danger ms-2 my-1'})
+                                    .text($conflicts.attr('data-delete-label'))
+                                    .on('click', function () {
+                                        App.Components.AppointmentsModal.cancelAppointment(conflict.appointment_id, () => {
+                                            $('#reload-appointments').trigger('click');
+                                            refreshConflicts();
+                                        }, this);
+                                    }).appendTo($item);
+                            }
                         }
                         $list.append($item);
                     });

@@ -90,6 +90,21 @@
                     </select>
                 </div>
 
+                <?php $fr = config('language') === 'french'; ?>
+                <fieldset id="meeting-format-fieldset" class="border rounded-3 p-3 mb-3 d-none">
+                    <legend class="float-none w-auto px-2 fs-6 mb-0"><?= $fr ? 'Format de l’entretien' : 'Meeting format' ?></legend>
+                    <div class="d-flex flex-wrap gap-3 justify-content-center">
+                        <label class="form-check" id="meeting-format-onsite-label">
+                            <input class="form-check-input" type="radio" name="meeting-format" value="onsite" checked>
+                            <span class="form-check-label"><i class="fas fa-user me-1"></i><?= $fr ? 'Présentiel' : 'In person' ?></span>
+                        </label>
+                        <label class="form-check" id="meeting-format-video-label">
+                            <input class="form-check-input" type="radio" name="meeting-format" value="video">
+                            <span class="form-check-label"><i class="fas fa-video me-1"></i><?= $fr ? 'Visioconférence' : 'Video meeting' ?></span>
+                        </label>
+                    </div>
+                    <p class="small text-muted text-center mt-2 mb-0" id="meeting-format-video-hint"><?= $fr ? 'Le lien de connexion sera envoyé avec votre confirmation.' : 'The meeting link will be included in your confirmation.' ?></p>
+                </fieldset>
                 <div id="service-description" class="small overflow-auto shadow-none" style="max-height: 153px;">
                     <!-- JS -->
                 </div>

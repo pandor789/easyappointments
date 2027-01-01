@@ -152,7 +152,8 @@
     <details id="caldav-conflict-panel" class="alert alert-warning mb-3 d-none"
              data-list-url="<?= html_escape(site_url('caldav/conflicts')) ?>"
              data-edit-url="<?= html_escape(site_url('calendar/reschedule')) ?>"
-             data-edit-label="<?= config('language') === 'french' ? 'Modifier / annuler le rendez-vous' : 'Edit / cancel appointment' ?>">
+             data-edit-label="<?= config('language') === 'french' ? 'Modifier le rendez-vous' : 'Edit appointment' ?>"
+             data-delete-label="<?= config('language') === 'french' ? 'Annuler / supprimer' : 'Cancel / delete appointment' ?>">
         <summary><span id="caldav-conflict-count"></span>
             <?= config('language') === 'french' ? ' conflit(s) CalDAV à traiter' : ' CalDAV conflict(s) to review' ?>
         </summary>

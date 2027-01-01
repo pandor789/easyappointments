@@ -23,6 +23,8 @@
  */
 require_once APPPATH . 'libraries/Caldav_journal.php';
 
+require_once APPPATH . 'libraries/Mirotalk_booking.php';
+
 class Booking extends EA_Controller
 {
     public array $allowed_customer_fields = [
@@ -147,6 +149,10 @@ class Booking extends EA_Controller
         }
 
         $available_services = $this->services_model->get_available_services(true);
+        foreach ($available_services as &$available_service) {
+            $available_service['meeting_mode'] = Mirotalk_booking::mode((int) $available_service['id']);
+        }
+        unset($available_service);
         $available_providers = $this->providers_model->get_available_providers(true);
 
         foreach ($available_providers as &$available_provider) {
@@ -381,9 +387,11 @@ class Booking extends EA_Controller
             $appointment = $post_data['appointment'] ?? [];
             $customer = $post_data['customer'] ?? [];
             $manage_mode = filter_var($post_data['manage_mode'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $previous = null;
 
             // Security: Verify hash when updating an existing appointment
-            if ($manage_mode && !empty($appointment['id'])) {
+            if ($manage_mode) {
+                if (empty($appointment['id'])) throw new InvalidArgumentException('Appointment ID required.');
                 $appointment_hash = $post_data['appointment_hash'] ?? '';
 
                 if (empty($appointment_hash)) {
@@ -396,9 +404,10 @@ class Booking extends EA_Controller
                     'hash' => $appointment_hash,
                 ]);
 
-                if (empty($existing_appointments)) {
+                if (count($existing_appointments) !== 1) {
                     throw new RuntimeException('Invalid appointment hash or appointment not found.');
                 }
+                $previous = $existing_appointments[0];
             }
 
             // Validate required appointment fields
@@ -512,13 +521,29 @@ class Booking extends EA_Controller
                 }
             }
 
-            // Jitsi integration: if enabled, generate a Jitsi meeting link for the appointment
-            if (setting('jitsi_enabled') === '1') {
+            // Public clients may choose a format, never inject a meeting URL or location.
+            unset($appointment['meeting_link'], $appointment['location']);
+            $meetingMode = Mirotalk_booking::mode((int) $service['id']);
+            $requested = $post_data['meeting_format'] ?? null;
+            $video = Mirotalk_booking::selection($meetingMode, $requested);
+            $mirotalkEnabled = setting('owavi_mirotalk_enabled', '0') === '1';
+            $base = Mirotalk_booking::base(setting('owavi_mirotalk_base', Mirotalk_booking::DEFAULT_URL));
+            if ($mirotalkEnabled && $video) {
+                $previousLink = (string) ($previous['meeting_link'] ?? '');
+                $appointment['meeting_link'] = Mirotalk_booking::isRoom($previousLink, $base) ? $previousLink : Mirotalk_booking::room($base);
+                $appointment['location'] = config('language') === 'french' ? 'Visioconférence' : 'Video meeting';
+            } elseif (!$mirotalkEnabled && $previous && !empty($previous['meeting_link'])) {
+                // Turning off the offer does not invalidate already scheduled meetings.
+                $appointment['meeting_link'] = $previous['meeting_link'];
+                $appointment['location'] = $previous['location'] ?? '';
+            } elseif (!$mirotalkEnabled && setting('jitsi_enabled') === '1') {
                 $appointment['meeting_link'] = $this->jitsi_client->generate_link();
+            } else {
+                $appointment['meeting_link'] = '';
+                $appointment['location'] = $service['location'] ?? '';
             }
-
-            if (empty($appointment['location']) && !empty($service['location'])) {
-                $appointment['location'] = $service['location'];
+            if (empty($appointment['location'])) {
+                $appointment['location'] = $service['location'] ?? '';
             }
 
             if (empty($appointment['color']) && !empty($service['color'])) {

@@ -10,6 +10,7 @@ on:
       - lab/calendar-layers-v1
       - lab/calendar-identities-v1
       - lab/calendar-privacy-timezone-v1
+      - lab/booking-lifecycle-v1
 permissions:
   contents: read
 jobs:
@@ -69,3 +70,5 @@ jobs:
       - run: php tests/Integration/Ics/calendar_supervision_test.php
       - run: php tests/Integration/Ics/calendar_layers_subscription_test.php
       - run: php tests/Integration/Ics/calendar_identity_test.php
+      - run: php tests/Integration/Ics/booking_workflow_test.php
+      - run: php -l application/controllers/Data_maintenance.php && php -l application/controllers/Booking_confirmation.php && php -l application/controllers/Booking.php && php -l application/controllers/Google.php
