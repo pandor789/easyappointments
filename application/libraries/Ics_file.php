@@ -76,7 +76,7 @@ class Ics_file
             ->setEnd($appointment_end)
             ->setStatus('CONFIRMED')
             ->setSummary($service['name'])
-            ->setUid($appointment['id_caldav_calendar'] ?: $this->generate_uid($appointment['id']))
+            ->setUid($appointment['id_caldav_calendar'] ?: $this->generate_uid((int)$appointment['id'],$appointment['create_datetime']??null))
             ->setSequence($this->generate_sequence($appointment['update_datetime'] ?? null));
 
         $appointment_location = $appointment['location'] ?? $service['location'] ?? '';
@@ -251,7 +251,7 @@ class Ics_file
         $end = (new DateTimeImmutable($appointment['end_datetime'], $zone))->setTimezone(new DateTimeZone('UTC'));
         $calendar = new \Sabre\VObject\Component\VCalendar();
         $event = $calendar->add('VEVENT', [
-            'UID' => $appointment['id_caldav_calendar'] ?: $this->generate_uid((int) $appointment['id']),
+            'UID' => $appointment['id_caldav_calendar'] ?: $this->generate_uid((int)$appointment['id'],$appointment['create_datetime']??null),
             'DTSTAMP' => gmdate('Ymd\\THis\\Z'),
             'DTSTART' => $start->format('Ymd\THis\Z'), 'DTEND' => $end->format('Ymd\THis\Z'),
             'SEQUENCE' => $this->generate_sequence($appointment['update_datetime'] ?? null),
@@ -266,10 +266,10 @@ class Ics_file
         return $calendar->serialize();
     }
 
-    public function generate_uid(int $db_record_id): string
+    public function generate_uid(int $db_record_id, ?string $created = null): string
     {
         require_once APPPATH . 'libraries/Caldav_journal.php';
-        return Caldav_journal::eventUid($db_record_id);
+        return Caldav_journal::eventUid($db_record_id,$created);
     }
 
     /**

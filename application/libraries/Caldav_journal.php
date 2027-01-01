@@ -133,11 +133,15 @@ class Caldav_journal
     }
 
     /** Never embed contact details, service, date of the meeting or a booking management token. */
-    public static function eventUid(int $id): string
+    public static function eventUid(int $id, ?string $created = null): string
     {
-        $ns = self::instanceId(true);
-        $local = self::local($id);
-        $suffix = substr(hash('sha256',implode('|',[$ns,$id,$local['create_datetime'] ?? ''])),0,32);
+        $created ??= self::local($id)['create_datetime'] ?? '';
+        return self::composeUid(self::instanceId(true),$id,$created);
+    }
+
+    public static function composeUid(string $ns, int $id, string $created): string
+    {
+        $suffix = substr(hash('sha256',implode('|',[$ns,$id,$created])),0,32);
         return 'ea2-'.$ns.'-'.$suffix;
     }
 
@@ -151,7 +155,7 @@ class Caldav_journal
 
     private static function uid(array $row): string
     {
-        return $row['id_caldav_calendar'] ?: self::eventUid((int)$row['id']);
+        return $row['id_caldav_calendar'] ?: self::eventUid((int)$row['id'],$row['create_datetime']??null);
     }
 
     private static function enqueue(array $local, array $settings, string $action, bool $explicit = false): void

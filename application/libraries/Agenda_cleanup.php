@@ -66,7 +66,10 @@ final class Agenda_cleanup
                 $uid = $a['id_caldav_calendar'] ?: ($journal[0]['uid'] ?? null);
                 if ($uid) {
                     $identity = Caldav_journal::identityKind($uid,$aid,$namespace);
-                    if (!$identity) $problem = 'unverified';
+                    if (!$identity || ($identity==='instance' &&
+                        $uid !== Caldav_journal::composeUid($namespace,$aid,$a['create_datetime']??''))) {
+                        $problem = 'unverified';
+                    }
                     if (count($claims[$uid] ?? []) > 1) $problem = 'duplicate';
                 }
             }
