@@ -950,6 +950,11 @@ class Baikal_acceptance extends EA_Controller
     /** Test real SMTP against isolated Mailpit, with a deterministic worker clock. */
     private function notificationFlow(array $service, array $customer): void
     {
+        // The isolated HTTP and Chromium phases share one loopback IP. Reset only
+        // their fixture rate-limit counters between scenarios; do not change app limits.
+        $this->load->driver('cache', ['adapter' => 'file']);
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
         $mail = new Client(['base_uri' => 'http://127.0.0.1:8025/', 'timeout' => 10]);
         $messages = function () use ($mail): array {
             return json_decode((string) $mail->get('api/v1/messages')->getBody(), true, 512, JSON_THROW_ON_ERROR)['messages'] ?? [];
