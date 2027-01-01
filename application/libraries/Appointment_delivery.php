@@ -54,7 +54,7 @@ final class Appointment_delivery
         $ops=Rdv_operations::row();
         $paused=empty($ops['notifications']);
         $customerOn=filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN);
-        $providerOn=filter_var(get_instance()->providers_model->get_setting($provider['id'],'notifications'),FILTER_VALIDATE_BOOLEAN);
+        $providerOn=filter_var($provider['settings']['notifications']??false,FILTER_VALIDATE_BOOLEAN);
         foreach ($rows as &$row) {
             $id=$row['id'];
             $job=$jobs[$id]??[];

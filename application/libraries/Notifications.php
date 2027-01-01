@@ -138,7 +138,7 @@ class Notifications
 
             // Notify provider.
             $send_provider = filter_var($provider['email']??'',FILTER_VALIDATE_EMAIL) && filter_var(
-                $this->CI->providers_model->get_setting($provider['id'], 'notifications'),
+                array_key_exists('settings',$provider) ? ($provider['settings']['notifications']??false) : $this->CI->providers_model->get_setting($provider['id'], 'notifications'),
                 FILTER_VALIDATE_BOOLEAN,
             );
 

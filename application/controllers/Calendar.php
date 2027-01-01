@@ -318,7 +318,7 @@ class Calendar extends EA_Controller
             if (!in_array($code,['access','stale','past','conflict','busy','invalid'],true)) $code='invalid';
             json_response(['success'=>false,'error'=>$code],$code==='access'?403:409);
         } catch (Throwable $e) {
-            log_message('error','Confirmation check failed for '.$id.': '.get_class($e));
+            log_message('error','Confirmation check failed for '.$id.': '.get_class($e).' '.basename($e->getFile()).' L'.$e->getLine());
             json_response(['success'=>false,'error'=>'unknown'],422);
         }
     }
@@ -346,6 +346,7 @@ class Calendar extends EA_Controller
             };
             json_response(['success'=>true] + $result);
         } catch (Throwable $e) {
+            log_message('error','Agenda check failed: '.get_class($e).' '.basename($e->getFile()).' L'.$e->getLine());
             json_response(['success'=>false],422);
         }
     }
