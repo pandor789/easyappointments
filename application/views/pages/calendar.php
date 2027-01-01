@@ -101,6 +101,38 @@
         </div>
     </div>
 
+    <?php if (vars('calendar_view') === CALENDAR_VIEW_DEFAULT): ?>
+        <?php $t = static fn($fr, $en) => config('language') === 'french' ? $fr : $en; ?>
+        <section class="border rounded px-3 py-2 mb-3" aria-labelledby="calendar-layers-heading">
+            <div class="d-flex flex-wrap gap-3 align-items-center">
+                <strong id="calendar-layers-heading" class="small"><?= $t('Calendriers affichés', 'Displayed calendars') ?></strong>
+                <label class="form-check form-check-inline mb-0 d-flex gap-2 align-items-center">
+                    <input type="checkbox" class="form-check-input calendar-layer-toggle mt-0" id="calendar-layer-ea" value="easyappointments" checked>
+                    <span class="badge text-bg-primary">Easy!Appointments</span>
+                </label>
+                <label class="form-check form-check-inline mb-0 d-flex gap-2 align-items-center">
+                    <input type="checkbox" class="form-check-input calendar-layer-toggle mt-0" id="calendar-layer-baikal" value="baikal" checked>
+                    <span class="badge" style="background:#087f71;color:white">Baïkal</span>
+                </label>
+                <label class="form-check form-check-inline mb-0 d-flex gap-2 align-items-center">
+                    <input type="checkbox" class="form-check-input calendar-layer-toggle mt-0" id="calendar-layer-outlook" value="outlook" checked>
+                    <span class="badge" style="background:#7054a0;color:white">Outlook</span>
+                </label>
+                <label class="form-check form-check-inline mb-0 d-flex gap-2 align-items-center d-none" id="calendar-layer-other-label">
+                    <input type="checkbox" class="form-check-input calendar-layer-toggle mt-0" id="calendar-layer-other" value="external_unknown" checked>
+                    <span class="small"><?= $t('Liens non vérifiés / autres', 'Unverified / other') ?></span>
+                </label>
+                <?php if (can('edit', PRIV_SYSTEM_SETTINGS) && can('edit', PRIV_USERS)): ?>
+                    <a class="btn btn-sm btn-outline-secondary ms-lg-auto" href="<?= site_url('caldav_settings') ?>#ea-subscription">
+                        <i class="fas fa-calendar-alt me-1"></i><?= $t('Abonnement ICS', 'ICS subscription') ?>
+                    </a>
+                <?php endif; ?>
+            </div>
+            <div id="calendar-layers-status" role="status" aria-live="polite" class="small text-muted mt-2"></div>
+            <div class="small text-muted"><?= $t('Les cases modifient uniquement l’affichage. Les indisponibilités de toutes les sources restent prises en compte pour les réservations.', 'Checkboxes change visibility only. Availability still accounts for every source.') ?></div>
+        </section>
+    <?php endif; ?>
+
     <div id="sync-alert" class="alert alert-danger alert-dismissible mb-3" role="alert" hidden>
         <h6 class="alert-heading">
             <i class="fas fa-triangle-exclamation me-2"></i>

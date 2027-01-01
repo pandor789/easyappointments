@@ -19,6 +19,7 @@
  * @package Controllers
  */
 require_once APPPATH . 'libraries/Caldav_journal.php';
+require_once APPPATH . 'libraries/Calendar_layers.php';
 
 class Calendar extends EA_Controller
 {
@@ -1055,6 +1056,18 @@ class Calendar extends EA_Controller
             $end_date = request('end_date');
             $response['blocked_periods'] = $this->blocked_periods_model->get_for_period($start_date, $end_date);
 
+            // Scope the display sources independently of the appointment query.
+            $providers = array_values(array_filter($this->providers_model->get_available_providers(),
+                function ($provider) use ($is_all, $filter_type, $record_id) {
+                    if (!can_manage_provider((int) $provider['id'])) return false;
+                    if ($is_all) return true;
+                    if ($filter_type === FILTER_TYPE_PROVIDER) return (int) $provider['id'] === (int) $record_id;
+                    return in_array((int) $record_id, array_map('intval', $provider['services'] ?? []), true);
+                }));
+            // The input uses an inclusive end date. The overlay uses half-open bounds.
+            $response = Calendar_layers::decorate($response, $providers, $start_date,
+                date('Y-m-d', strtotime($end_date . ' +1 day')));
+            $this->output->set_header('Cache-Control: no-store');
             json_response($response);
         } catch (Throwable $e) {
             json_exception($e);

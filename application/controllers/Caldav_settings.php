@@ -21,6 +21,7 @@
 require_once APPPATH . 'libraries/Caldav_journal.php';
 require_once APPPATH . 'libraries/Caldav_held_review.php';
 require_once APPPATH . 'libraries/Calendar_supervision.php';
+require_once APPPATH . 'libraries/Calendar_subscription.php';
 
 class Caldav_settings extends EA_Controller
 {
@@ -121,6 +122,32 @@ class Caldav_settings extends EA_Controller
         }
     }
 
+    /** Issue or revoke a single provider's private subscription; no calendar changes. */
+    public function subscription(): void
+    {
+        if ($this->input->method() !== 'post') {
+            show_error('Method not allowed', 405);
+        }
+        try {
+            $provider = $this->provider();
+            $id = (int) $provider['id'];
+            $action = request('action');
+            $this->output->set_header('Cache-Control: no-store');
+            if ($action === 'rotate') {
+                $token = Calendar_subscription::rotate($id);
+                $url = trusted_site_url('calendar_feed/read') . '?' . http_build_query(['provider_id' => $id, 'token' => $token]);
+                json_response(['success' => true, 'enabled' => true, 'url' => $url]);
+            } elseif ($action === 'revoke') {
+                Calendar_subscription::revoke($id);
+                json_response(['success' => true, 'enabled' => false]);
+            } else {
+                json_response(['success' => false, 'message' => 'Unknown subscription action.'], 400);
+            }
+        } catch (Throwable $e) {
+            json_response(['success' => false, 'message' => 'Subscription operation failed.'], 400);
+        }
+    }
+
     /** Explicit live diagnostic; POST gives CSRF protection, but never changes state. */
     public function supervision(): void
     {
@@ -166,7 +193,8 @@ class Caldav_settings extends EA_Controller
                 'username' => $enabled ? (string) $settings['caldav_username'] : '',
                 'pending' => $counts['pending'], 'conflicts' => $counts['conflict'], 'held' => $counts['held'],
                 'last_success' => $last_success, 'outlook' => Outlook_calendar_store::status($provider),
-                'notifications' => Calendar_supervision::notificationStatus($provider)]);
+                'notifications' => Calendar_supervision::notificationStatus($provider),
+                'subscription_enabled' => Calendar_subscription::enabled((int) $provider['id'])]);
         } catch (Throwable $e) {
             json_exception($e);
         }

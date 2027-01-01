@@ -30,6 +30,22 @@ App.Pages.CaldavSettings = (function () {
     let calendars = [];
 
     let diagnostic = null;
+
+    function clearSubscriptionLink() {
+        $('#ea-subscription-link').val('');
+        $('#ea-subscription-link-box').prop('hidden', true);
+    }
+
+    function renderSubscription() {
+        $('#ea-subscription-status').text(!current ? '—' :
+            current.subscription_enabled ? t('Lien actif (secret non récupérable)', 'Link active (secret cannot be retrieved)') :
+            t('Aucun lien actif', 'No active link'));
+        $('#ea-subscription-create').text(current?.subscription_enabled ?
+            t('Régénérer le lien', 'Regenerate link') : t('Créer le lien privé', 'Create private link'));
+        $('#ea-subscription-create').prop('disabled', busy || !current);
+        $('#ea-subscription-revoke').prop('disabled', busy || !current?.subscription_enabled);
+    }
+
     let audit = null;
 
     function clearDiagnostic() {
@@ -455,6 +471,7 @@ App.Pages.CaldavSettings = (function () {
     }
 
     function updateControls() {
+        renderSubscription();
         const selected = Boolean($provider.val());
         const connected = Boolean(current?.enabled);
         const choice = chosenCalendar();
@@ -529,6 +546,7 @@ App.Pages.CaldavSettings = (function () {
     async function readStatus(resetFields = false) {
         clearAudit();
         clearDiagnostic();
+        clearSubscriptionLink();
         if (!$provider.val()) { current = null; renderStatus(); return; }
         current = requireSuccess(await App.Http.CaldavSettings.status($provider.val()));
         renderStatus();
@@ -560,6 +578,36 @@ App.Pages.CaldavSettings = (function () {
     }
 
     function initialize() {
+        $('#ea-subscription-create').on('click', () => {
+            if (current?.subscription_enabled && !window.confirm(t('Régénérer ? L’ancien lien Thunderbird cessera de fonctionner.', 'Regenerate? The previous Thunderbird link will stop working.'))) return;
+            run(async () => {
+                const data = requireSuccess(await App.Http.CaldavSettings.subscription($provider.val(), 'rotate'));
+                current.subscription_enabled = true;
+                $('#ea-subscription-link').val(data.url);
+                $('#ea-subscription-link-box').prop('hidden', false);
+                renderSubscription();
+            });
+        });
+        $('#ea-subscription-revoke').on('click', () => {
+            if (!window.confirm(t('Révoquer le lien privé sans modifier les rendez-vous ?', 'Revoke the private link without changing appointments?'))) return;
+            run(async () => {
+                requireSuccess(await App.Http.CaldavSettings.subscription($provider.val(), 'revoke'));
+                current.subscription_enabled = false;
+                clearSubscriptionLink();
+                renderSubscription();
+            });
+        });
+        $('#ea-subscription-copy').on('click', async () => {
+            const field = document.getElementById('ea-subscription-link');
+            try {
+                await navigator.clipboard.writeText(field.value);
+                notify(t('Lien copié.', 'Link copied.'), 'info');
+            } catch (e) {
+                field.focus();
+                field.select();
+                notify(t('Sélectionnez et copiez le lien manuellement.', 'Select and copy the link manually.'), 'info');
+            }
+        });
         $('#supervision-run').on('click', () => run(async () => {
             clearDiagnostic();
             diagnostic = requireSuccess(await App.Http.CaldavSettings.supervision($provider.val(), $('#supervision-days').val()));

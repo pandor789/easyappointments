@@ -29,6 +29,9 @@ App.Utils.CalendarDefaultView = (function () {
         blockedPeriod: '#d65069',
         notWorking: '#BEBEBE',
         default: '#7cbae8',
+        baikal: '#087f71',
+        outlook: '#7054a0',
+        externalUnknown: '#6b7280',
     };
 
     // DOM Elements Cache
@@ -50,6 +53,105 @@ App.Utils.CalendarDefaultView = (function () {
     let $popoverTarget = null;
     let fullCalendar = null;
     let lastFocusedEventData = null;
+    let layerResponse = null;
+    let layerRecordId = null;
+    let layerGeneration = 0;
+    const fr = vars('language') === 'french';
+    const layerLabel = (french, english) => fr ? french : english;
+
+    function selectedLayers() {
+        const layers = {};
+        document.querySelectorAll('.calendar-layer-toggle').forEach(input => { layers[input.value] = input.checked; });
+        return layers;
+    }
+
+    function restoreLayers() {
+        try {
+            const saved = JSON.parse(window.localStorage.getItem('EasyAppointments.CalendarLayers.v1') || '{}');
+            document.querySelectorAll('.calendar-layer-toggle').forEach(input => {
+                if (typeof saved[input.value] === 'boolean') input.checked = saved[input.value];
+            });
+        } catch (e) { /* default: all sources visible */ }
+    }
+
+    function renderLayerStatus(response) {
+        const status = document.getElementById('calendar-layers-status');
+        if (!status) return;
+        status.replaceChildren();
+        const providers = response.calendar_layers?.providers || [];
+        const states = {
+            disabled: layerLabel('non connecté', 'not connected'), fresh: layerLabel('instantané récent', 'recent snapshot'),
+            partial: layerLabel('instantané sur une partie de la période', 'snapshot covers part of view'),
+            stale: layerLabel('instantané périmé — réservations protégées', 'stale snapshot — bookings protected'),
+            outside_coverage: layerLabel('hors période couverte', 'outside coverage'),
+            unavailable: layerLabel('instantané non vérifiable', 'unverified snapshot'),
+        };
+        providers.forEach(provider => {
+            const div = document.createElement('div');
+            const baikal = provider.baikal_enabled
+                ? (provider.baikal_last_success ? layerLabel('dernière synchronisation : ', 'last sync: ') +
+                    new Date(provider.baikal_last_success).toLocaleString(fr ? 'fr-FR' : undefined) :
+                    layerLabel('configuré, aucun succès enregistré', 'configured, no success recorded'))
+                : layerLabel('non connecté', 'not connected');
+            div.textContent = provider.provider_name + ' · Baïkal : ' + baikal +
+                (provider.baikal_conflicts ? ' · ' + provider.baikal_conflicts + ' ' + layerLabel('conflit(s)', 'conflict(s)') : '') +
+                ' · Outlook : ' + (states[provider.outlook_state] || states.unavailable);
+            if (provider.outlook_last_success) div.textContent += ' (' + provider.outlook_last_success + ' UTC)';
+            status.appendChild(div);
+        });
+        if (!providers.length) status.textContent = layerLabel('Aucun prestataire dans ce filtre.', 'No provider in this filter.');
+    }
+
+    function externalEvent(source, title, start, end, providerName) {
+        const color = source === 'outlook' ? EVENT_COLORS.outlook : source === 'baikal' ? EVENT_COLORS.baikal : EVENT_COLORS.externalUnknown;
+        return {title, start: moment(start).toDate(), end: moment(end).toDate(), allDay: false,
+            color, textColor: '#ffffff', editable: false, startEditable: false, durationEditable: false,
+            classNames: ['fc-calendar-external', 'fc-layer-' + source], data: {name: title, notes: providerName || ''},
+            display: 'block'};
+    }
+
+    function renderCalendarLayers() {
+        if (!layerResponse || !fullCalendar) return;
+        const response = layerResponse;
+        const visible = selectedLayers();
+        fullCalendar.getEventSources().forEach(source => source.remove());
+        let events = [];
+        const localRows = response.appointments || [];
+        if (visible.easyappointments) {
+            events = events.concat(createAppointmentEvents(localRows, visible.baikal));
+        } else if (visible.baikal) {
+            // A linked local appointment is shown as a read-only Baikal mirror
+            // only if the journal records its known common revision.
+            localRows.filter(row => row.baikal_mirror).forEach(row => {
+                events.push(externalEvent('baikal', 'Baïkal · ' + layerLabel('Rendez-vous synchronisé', 'Synced appointment'),
+                    row.start_datetime, row.end_datetime, [row.provider?.first_name, row.provider?.last_name].filter(Boolean).join(' ')));
+            });
+        }
+        const restrictions = response.unavailabilities || [];
+        const localRestrictions = restrictions.filter(row => !row.calendar_source || row.calendar_source === 'easyappointments');
+        if (visible.easyappointments) {
+            events = events.concat(createUnavailabilityEvents(localRestrictions));
+            events = events.concat(createBlockedPeriodEvents(response.blocked_periods));
+            if (fullCalendar.view.type !== 'dayGridMonth') events = events.concat(createWorkingPlanEvents(layerRecordId));
+        }
+        const unknown = restrictions.filter(row => row.calendar_source === 'external_unknown');
+        document.getElementById('calendar-layer-other-label')?.classList.toggle('d-none', unknown.length === 0);
+        restrictions.forEach(row => {
+            if (row.calendar_source !== 'baikal' && row.calendar_source !== 'external_unknown') return;
+            if (!visible[row.calendar_source]) return;
+            const source = row.calendar_source;
+            const prefix = source === 'baikal' ? 'Baïkal' : layerLabel('Externe / non vérifié', 'External / unverified');
+            const notes = row.notes ? String(row.notes).slice(0, 60) : layerLabel('Occupé', 'Busy');
+            events.push(externalEvent(source, prefix + ' · ' + notes, row.start_datetime, row.end_datetime,
+                [row.provider?.first_name, row.provider?.last_name].filter(Boolean).join(' ')));
+        });
+        if (visible.outlook) {
+            (response.calendar_layers?.outlook_busy || []).forEach(row => events.push(externalEvent('outlook',
+                'Outlook · ' + layerLabel('Occupé', 'Busy'), row.start_datetime, row.end_datetime, row.provider_name)));
+        }
+        fullCalendar.addEventSource(events);
+        renderLayerStatus(response);
+    }
 
     // Helper Functions
 
@@ -59,7 +161,7 @@ App.Utils.CalendarDefaultView = (function () {
      * @returns {number} Calendar height in pixels (minimum 700px).
      */
     function getCalendarHeight() {
-        const offset = $footer.outerHeight() + $header.outerHeight() + $calendarToolbar.outerHeight() + 35;
+        const offset = $footer.outerHeight() + $header.outerHeight() + $calendarToolbar.outerHeight() + ($('#calendar-layers-heading').closest('section').outerHeight(true) || 0) + 35;
         const height = window.innerHeight - offset;
 
         return Math.max(height, 700);
@@ -416,7 +518,10 @@ App.Utils.CalendarDefaultView = (function () {
         let displayEdit;
         let displayDelete;
 
-        if ($target.hasClass('fc-blocked-period')) {
+        if ($target.hasClass('fc-calendar-external')) {
+            // External layers have only a close button and never expose editing actions.
+            $html = App.Utils.CalendarEventPopover.buildBlockedPeriodPopover(info);
+        } else if ($target.hasClass('fc-blocked-period')) {
             // Blocked periods are read-only, only show close button
             $html = App.Utils.CalendarEventPopover.buildBlockedPeriodPopover(info);
         } else if ($target.hasClass('fc-working-plan-exception')) {
@@ -461,6 +566,7 @@ App.Utils.CalendarDefaultView = (function () {
      * @param {Object} info - FullCalendar event info.
      */
     function onEventResize(info) {
+        if (info.event.classNames?.includes('fc-calendar-external')) { info.revert(); return; }
         if (!vars('privileges').appointments.edit) {
             info.revert();
             App.Layouts.Backend.displayNotification(lang('no_privileges_edit_appointments'));
@@ -557,6 +663,7 @@ App.Utils.CalendarDefaultView = (function () {
      * @param {Object} info - FullCalendar event info.
      */
     function onEventDrop(info) {
+        if (info.event.classNames.includes('fc-calendar-external')) { info.revert(); return; }
         if (!vars('privileges').appointments.edit) {
             info.revert();
             App.Layouts.Backend.displayNotification(lang('no_privileges_edit_appointments'));
@@ -866,31 +973,23 @@ App.Utils.CalendarDefaultView = (function () {
         const formattedStartDate = moment(startDate).format('YYYY-MM-DD');
         const formattedEndDate = moment(endDate).format('YYYY-MM-DD');
 
+        const generation = ++layerGeneration;
+        layerResponse = null;
+        fullCalendar.getEventSources().forEach(source => source.remove());
+        const status = document.getElementById('calendar-layers-status');
+        if (status) status.textContent = layerLabel('Lecture des calendriers…', 'Reading calendars…');
         App.Http.Calendar.getCalendarAppointments(recordId, formattedStartDate, formattedEndDate, filterType)
             .done((response) => {
-                // Clear existing events
-                fullCalendar.getEventSources().forEach((source) => source.remove());
-
-                const events = [];
-
-                // Add appointments
-                events.push(...createAppointmentEvents(response.appointments));
-
-                // Add unavailabilities
-                events.push(...createUnavailabilityEvents(response.unavailabilities));
-
-                // Add blocked periods
-                events.push(...createBlockedPeriodEvents(response.blocked_periods));
-
-                // Add working plan events (only for day/week views)
-                if (fullCalendar.view.type !== 'dayGridMonth') {
-                    events.push(...createWorkingPlanEvents(recordId));
-                }
-
-                fullCalendar.addEventSource(events);
+                if (generation !== layerGeneration) return;
+                layerResponse = response;
+                layerRecordId = recordId;
+                renderCalendarLayers();
+            })
+            .fail(() => {
+                if (generation === layerGeneration && status) status.textContent = layerLabel('Lecture impossible ; aucune conclusion de disponibilité.', 'Unable to read; no availability conclusion.');
             })
             .always(() => {
-                $('#loading').css('visibility', '');
+                if (generation === layerGeneration) $('#loading').css('visibility', '');
             });
     }
 
@@ -900,7 +999,7 @@ App.Utils.CalendarDefaultView = (function () {
      * @param {Array} appointments - Appointment data array.
      * @returns {Array} Calendar event objects.
      */
-    function createAppointmentEvents(appointments) {
+    function createAppointmentEvents(appointments, showBaikal = false) {
         return appointments.map((appointment) => {
             const customerName = [appointment.customer.first_name, appointment.customer.last_name]
                 .filter(Boolean)
@@ -915,7 +1014,8 @@ App.Utils.CalendarDefaultView = (function () {
 
             return {
                 id: appointment.id,
-                title,
+                title: showBaikal && appointment.baikal_mirror ? title + ' · Baïkal' : title,
+                classNames: ['fc-layer-easyappointments'].concat(showBaikal && appointment.baikal_mirror ? ['fc-layer-mirror'] : []),
                 start: moment(appointment.start_datetime).toDate(),
                 end: moment(appointment.end_datetime).toDate(),
                 allDay: false,
@@ -947,7 +1047,7 @@ App.Utils.CalendarDefaultView = (function () {
                 allDay: false,
                 color: EVENT_COLORS.unavailability,
                 editable: true,
-                className: 'fc-unavailability fc-custom',
+                className: 'fc-unavailability fc-custom fc-layer-easyappointments',
                 data: unavailability,
                 display: 'block',
             };
@@ -1191,6 +1291,13 @@ App.Utils.CalendarDefaultView = (function () {
      * Add all page event listeners.
      */
     function addEventListeners() {
+        restoreLayers();
+        $('.calendar-layer-toggle').on('change', () => {
+            closePopover();
+            try { window.localStorage.setItem('EasyAppointments.CalendarLayers.v1', JSON.stringify(selectedLayers())); } catch (e) { /* optional preference */ }
+            renderCalendarLayers();
+        });
+
         // Reload button
         $reloadAppointments.on('click', () => {
             closePopover();

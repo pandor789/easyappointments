@@ -73,6 +73,30 @@
                 </div>
             </div>
 
+            <section class="card mb-4" id="ea-subscription" aria-labelledby="ea-subscription-heading">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start">
+                        <div>
+                            <h5 id="ea-subscription-heading" class="mb-1"><?= $t('Abonnement ICS Easy!Appointments', 'Easy!Appointments ICS subscription') ?></h5>
+                            <p class="text-muted mb-1"><?= $t('Lisez les rendez-vous de ce prestataire dans Thunderbird ou un autre agenda. Lecture seule, indépendante de Baïkal et Outlook.', 'Read this provider’s appointments in Thunderbird or another calendar. Read-only, independent of Baikal and Outlook.') ?></p>
+                            <p class="small mb-2"><?= $t('Seuls les rendez-vous clients, sans noms, notes ni liens privés, sont inclus. Les blocages internes et événements externes ne sont pas publiés.', 'Only customer appointments, without names, notes or private links, are included. Internal restrictions and external events are not published.') ?></p>
+                            <strong id="ea-subscription-status" class="small" role="status" aria-live="polite">—</strong>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button id="ea-subscription-create" type="button" class="btn btn-outline-primary" disabled><?= $t('Créer le lien privé', 'Create private link') ?></button>
+                            <button id="ea-subscription-revoke" type="button" class="btn btn-outline-danger" disabled><?= $t('Révoquer le lien', 'Revoke link') ?></button>
+                        </div>
+                    </div>
+                    <div id="ea-subscription-link-box" class="mt-3" hidden>
+                        <label for="ea-subscription-link" class="form-label fw-semibold"><?= $t('Lien à copier dans Thunderbird', 'Link to copy into Thunderbird') ?></label>
+                        <div class="input-group">
+                            <input type="text" id="ea-subscription-link" class="form-control" readonly autocomplete="off" spellcheck="false">
+                            <button id="ea-subscription-copy" type="button" class="btn btn-outline-secondary"><?= $t('Copier', 'Copy') ?></button>
+                        </div>
+                        <p class="form-text"><?= $t('Ce lien est un secret d’accès. Il n’est affiché qu’à sa création. Le régénérer rend l’ancien lien inutilisable.', 'This link is an access secret. It is displayed only when issued. Regenerating invalidates the previous link.') ?></p>
+                    </div>
+                </div>
+            </section>
             <section class="card mb-4" aria-labelledby="supervision-heading">
                 <div class="card-body">
                     <div class="d-flex flex-wrap gap-3 justify-content-between align-items-start">

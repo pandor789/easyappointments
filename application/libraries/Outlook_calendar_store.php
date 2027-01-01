@@ -308,6 +308,40 @@ final class Outlook_calendar_store
         return $row ? self::intervals($row, $provider, $start, $end) : null;
     }
 
+    /** Calendar display: use only the intersection of fresh cached coverage with the visible range.
+     * A partial window is explicit; a stale/invalid snapshot is never shown as verified free.
+     */
+    public static function displayIntervals(array $provider, string $from, string $to): array
+    {
+        $row = self::row((int) $provider['id']);
+        $result = ['state' => $row ? 'unavailable' : 'disabled', 'last_success' => $row['last_success'] ?? null, 'intervals' => []];
+        if (!$row) return $result;
+        try {
+            if (!self::fresh($row, $provider)) {
+                $result['state'] = 'stale';
+                return $result;
+            }
+            $zone = self::zone($provider);
+            $start = new DateTimeImmutable($from . ' 00:00:00', $zone);
+            $end = new DateTimeImmutable($to . ' 00:00:00', $zone);
+            if ($end <= $start || $end > $start->modify('+62 days')) return $result;
+            $coverageStart = new DateTimeImmutable($row['covered_start'], new DateTimeZone('UTC'));
+            $coverageEnd = new DateTimeImmutable($row['covered_end'], new DateTimeZone('UTC'));
+            $lo = $start > $coverageStart ? $start : $coverageStart;
+            $hi = $end < $coverageEnd ? $end : $coverageEnd;
+            if ($lo >= $hi) {
+                $result['state'] = 'outside_coverage';
+                return $result;
+            }
+            $intervals = self::intervals($row, $provider, $lo->setTimezone($zone), $hi->setTimezone($zone));
+            if ($intervals !== null) {
+                $result['intervals'] = $intervals;
+                $result['state'] = $lo == $start && $hi == $end ? 'fresh' : 'partial';
+            }
+        } catch (Throwable $e) { /* render unavailable, no network or data change */ }
+        return $result;
+    }
+
     /** Final booking/update check (called under the shared local calendar lock). */
     public static function blocksBooking(array $provider, array $appointment): bool
     {

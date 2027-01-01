@@ -178,7 +178,7 @@ class Baikal_acceptance extends EA_Controller
             $this->verify($response->getStatusCode() === 200, 'HTTP endpoint failed: ' . $path . ' (' .
                 $response->getStatusCode() . ') ' . substr($body, 0, 500));
             $result = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-            $this->verify(($result['success'] ?? false) === true, 'Unsuccessful endpoint: ' . $path . ' ' . $body);
+            $this->verify($path === 'calendar/get_calendar_appointments' ? isset($result['calendar_layers']) : (($result['success'] ?? false) === true), 'Unsuccessful endpoint: ' . $path);
             $this->verify(!str_contains($body, self::PASSWORD), 'Stored password was exposed in an HTTP response.');
             return $result;
         };
@@ -555,6 +555,38 @@ class Baikal_acceptance extends EA_Controller
         $outlookDiagnostic = $post('caldav_settings/supervision', ['provider_id' => $pid]);
         $this->verify($outlookDiagnostic['outlook'] === 'cached' && $outlookDiagnostic['counts']['outlook_intervals'] === 1,
             'Supervision did not examine cached Outlook occupancy.');
+        // Actual calendar HTTP response: the three layers are cached/read-only and scoped to the provider.
+        $viewDate = substr($busyStart, 0, 10);
+        $layerBlock = $this->unavailabilities_model->save([
+            'id_users_provider' => $pid, 'start_datetime' => $this->day(3, '13:00:00'),
+            'end_datetime' => $this->day(3, '14:00:00'), 'notes' => 'Layer local fixture',
+        ]);
+        $layerUid = 'calendar-layer-baikal-ci';
+        $layerHref = $layerUid . '.ics';
+        $this->put($layerHref, $this->calendar($layerUid, $this->day(3, '11:30:00'), $this->day(3, '12:00:00')));
+        $this->sync();
+        $layerSnapshot = $this->events();
+        $layers = $post('calendar/get_calendar_appointments', [
+            'record_id' => $pid, 'filter_type' => FILTER_TYPE_PROVIDER, 'start_date' => $viewDate, 'end_date' => $viewDate,
+        ]);
+        $sources = array_column($layers['unavailabilities'], 'calendar_source');
+        $this->verify(in_array('easyappointments', $sources, true) && in_array('baikal', $sources, true) &&
+            count($layers['calendar_layers']['outlook_busy']) === 1 &&
+            $layers['calendar_layers']['outlook_busy'][0]['start_datetime'] === $busyStart &&
+            $layers['calendar_layers']['providers'][0]['outlook_state'] === 'fresh' &&
+            !str_contains(json_encode($layers['calendar_layers']), 'disposable-secret'),
+            'Calendar overlay does not distinguish the three sources.');
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-calendar-layers.cjs') .
+                ' ' . escapeshellarg($viewDate), $exit);
+            $this->verify($exit === 0, 'Real browser calendar layer filters failed.');
+        }
+        $this->verify($this->events() === $layerSnapshot, 'Calendar overlay made a remote modification.');
+        // Only disposable test data is removed, before returning to the existing fixture.
+        $this->unavailabilities_model->delete($layerBlock);
+        $this->remove($layerHref);
+        $this->sync();
+        $this->passed('Calendar HTTP overlay: local, Baikal and Outlook distinguishable; no remote write');
         $this->verify(Outlook_calendar_store::blocksBooking($provider, ['start_datetime' => $busyStart, 'end_datetime' => $busyEnd]),
             'Final booking check ignores Outlook.');
         $this->load->library('availability');
@@ -942,6 +974,31 @@ class Baikal_acceptance extends EA_Controller
         $first = $messages();
         $this->verify($job($id)['state'] === 'sent' && count($first) > $before,
             'No real SMTP delivery occurred for the verified appointment.');
+        // The private read-only feed works without an authenticated back-office session.
+        $anonymousFeed = new Client(['timeout' => 20, 'http_errors' => false, 'allow_redirects' => false]);
+        $post = $this->webPost;
+        $remoteBeforeFeed = $this->events();
+        $generated = $post('caldav_settings/subscription', ['provider_id' => $this->provider['id'], 'action' => 'rotate']);
+        $this->verify(str_starts_with($generated['url'], 'http://127.0.0.1:8082/'), 'Unexpected subscription origin.');
+        $response = $anonymousFeed->get($generated['url']);
+        $icsBody = (string) $response->getBody();
+        $this->verify($response->getStatusCode() === 200 && str_contains($response->getHeaderLine('Content-Type'), 'text/calendar') &&
+            str_contains($icsBody, 'BEGIN:VEVENT') && str_contains($icsBody, 'SUMMARY:Rendez-vous - Easy!Appointments') &&
+            !str_contains($icsBody, $customer['email']) && !str_contains($icsBody, 'Notification fixture') &&
+            !str_contains($icsBody, 'ATTENDEE') && !str_contains($icsBody, 'VALARM'), 'Private subscription did not return an anonymized calendar.');
+        $parsed = \Sabre\VObject\Reader::read($icsBody);
+        $this->verify(count($parsed->select('VEVENT')) > 0, 'Subscription is not valid iCalendar.');
+        $this->verify($anonymousFeed->get(preg_replace('/token=[a-f0-9]+/', 'token=' . str_repeat('0', 64), $generated['url']))->getStatusCode() === 404,
+            'Invalid subscription token was accepted.');
+        $this->verify($anonymousFeed->head($generated['url'])->getStatusCode() === 200, 'HEAD on valid subscription failed.');
+        $this->verify($anonymousFeed->post($generated['url'])->getStatusCode() >= 400, 'Subscription accepted an unsafe write.');
+        $secondLink = $post('caldav_settings/subscription', ['provider_id' => $this->provider['id'], 'action' => 'rotate'])['url'];
+        $this->verify($anonymousFeed->get($generated['url'])->getStatusCode() === 404 &&
+            $anonymousFeed->get($secondLink)->getStatusCode() === 200, 'Subscription rotation failed.');
+        $post('caldav_settings/subscription', ['provider_id' => $this->provider['id'], 'action' => 'revoke']);
+        $this->verify($anonymousFeed->get($secondLink)->getStatusCode() === 404 && $this->events() === $remoteBeforeFeed,
+            'Revocation failed or feed modified remote calendar.');
+        $this->passed('Private ICS GET/HEAD, anonymization, invalid token rejection, rotation/revocation, no writes');
         $appointment = $this->appointments_model->find($id);
         $providerMessage = null;
         $customerMessage = null;
