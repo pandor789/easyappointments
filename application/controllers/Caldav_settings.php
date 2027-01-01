@@ -150,7 +150,7 @@ class Caldav_settings extends EA_Controller
             Caldav_journal::setRemoteCancellation($provider, $enabled === '1');
             json_response(['success' => true, 'remote_cancellation_enabled' => (bool) Caldav_journal::remoteCancellationSince($provider)]);
         } catch (Throwable $e) {
-            json_response(['success' => false, 'message' => 'Could not change cancellation policy.'], 400);
+            json_response(['success' => false, 'message' => config('language') === 'french' ? 'Politique non modifiée : vérifiez la connexion Baïkal, la confirmation et les notifications clients.' : 'Policy unchanged: check Baikal connection, confirmation and customer notifications.'], 400);
         } finally { Caldav_journal::unlock(); }
     }
 

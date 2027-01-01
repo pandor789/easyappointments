@@ -1137,17 +1137,23 @@ class Baikal_acceptance extends EA_Controller
         $this->sync();
         $this->verify($this->appointments_model->find($remoteId)['start_datetime'] === $this->day(27, '14:00:00') &&
             (bool) $job($remoteId)['manage_mode'] && $job($remoteId)['state'] === 'waiting', 'External move did not queue an update.');
+        $customerCount = function () use ($messages, $customer): int {
+            return count(array_filter($messages(), fn($message) => count(array_filter($message['To'] ?? [],
+                fn($recipient) => strcasecmp($recipient['Address'] ?? '', $customer['email']) === 0)) > 0));
+        };
+        $beforeMoveCustomer = $customerCount();
         $beforeMove = count($messages());
         Appointment_notification_outbox::process($t + 200);
         Appointment_notification_outbox::process($t + 230);
-        $this->verify($job($remoteId)['state'] === 'sent' && count($messages()) > $beforeMove, 'External move did not send its email.');
+        $this->verify($job($remoteId)['state'] === 'sent' && count($messages()) > $beforeMove && $customerCount() === $beforeMoveCustomer + 1, 'External move did not send its email.');
         $this->remove($remoteHref);
         $beforeDelete = count($messages());
+        $beforeDeleteCustomer = $customerCount();
         $this->sync(false, 'manual review');
         $this->verify($this->appointments_model->find($remoteId) && Caldav_journal::row($this->provider, $remoteId)['reason'] === 'remote_cancel_pending_missing' &&
             count($messages()) === $beforeDelete, 'First observation cancelled appointment or sent an email prematurely.');
         $this->sync(false, 'manual review');
-        $this->verify($this->appointments_model->find($remoteId), 'Rapid second sync bypassed cancellation delay.');
+        $this->verify((bool) $this->appointments_model->find($remoteId), 'Rapid second sync bypassed cancellation delay.');
         $this->db->update('caldav_journal', ['updated_at' => gmdate('Y-m-d H:i:s', time() - 61)],
             ['appointment_id' => $remoteId, 'provider_id' => $pid]);
         $this->sync();
@@ -1158,7 +1164,7 @@ class Baikal_acceptance extends EA_Controller
         Appointment_notification_outbox::process($t + 260);
         Appointment_notification_outbox::process($t + 290);
         $afterDelete = count($messages());
-        $this->verify($job($remoteId)['state'] === 'sent' && $afterDelete > $beforeDelete,
+        $this->verify($job($remoteId)['state'] === 'sent' && $afterDelete > $beforeDelete && $customerCount() === $beforeDeleteCustomer + 1,
             'No SMTP cancellation after verified remote deletion.');
         $this->sync();
         Appointment_notification_outbox::process($t + 320);
@@ -1215,6 +1221,10 @@ class Baikal_acceptance extends EA_Controller
         foreach ($batch as $batchId) { $this->appointments_model->delete($batchId); } // disposable records only
         $this->sync();
         $this->passed('STATUS:CANCELLED remains untouched remotely; bulk missing events protected');
+        $statusResponse = ($this->webGet)('caldav_settings/status', ['provider_id' => $pid]);
+        $shown = json_decode((string) $statusResponse->getBody(), true);
+        $this->verify(in_array($remoteId, array_column($shown['remote_cancellations'], 'appointment_id'), true) &&
+            in_array($statusId, array_column($shown['remote_cancellations'], 'appointment_id'), true), 'Received cancellation history missing.');
         $this->verify($post('caldav_settings/cancellation_policy', ['provider_id' => $pid, 'enabled' => '0'])['remote_cancellation_enabled'] === false,
             'Disable cancellation policy failed.');
         $this->passed('Named DAV mirror without invitations, remote move and two-read cancellation delivered verified SMTP once');

@@ -123,6 +123,12 @@ class Appointment_notification_outbox
         $CI->load->library('caldav_sync');
         $remote = $CI->caldav_sync->get_event_revision($provider, $state['uid']);
         if ($job['kind'] === 'delete') {
+            if (($state['reason'] ?? '') === 'remote_cancel_confirmed') {
+                $customer = $CI->customers_model->find((int) $appointment['id_users_customer']);
+                // If notification settings or email change after cancellation, retain the job for review/retry.
+                if (!filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN) ||
+                    !filter_var($customer['email'] ?? '', FILTER_VALIDATE_EMAIL)) return false;
+            }
             return $state['state'] === 'deleted' && ($remote === null ||
                 (($state['reason'] ?? '') === 'remote_cancel_confirmed' &&
                     ($remote['event']['status'] ?? '') === 'CANCELLED' &&

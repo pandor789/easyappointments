@@ -268,8 +268,9 @@ class Caldav_journal
     /** Caller holds the common lock and has reloaded the authorized provider. */
     public static function setRemoteCancellation(array $provider, bool $enabled): void
     {
-        if ($enabled && (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync']))) {
-            throw new RuntimeException('An exclusive connected CalDAV calendar is required.');
+        if ($enabled && (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync']) ||
+            !filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN))) {
+            throw new RuntimeException('A connected CalDAV calendar and enabled customer notifications are required.');
         }
         // Re-saving an already enabled setting must not reset its baseline.
         if ($enabled && self::remoteCancellationSince($provider)) return;
@@ -293,6 +294,10 @@ class Caldav_journal
             $local['start_datetime'] <= (new DateTimeImmutable('now', new DateTimeZone($provider['timezone'])))->format('Y-m-d H:i:s')) return false;
         if ($state['state'] !== 'clean' && !($state['state'] === 'conflict' && $state['action'] === 'review' &&
             in_array($state['reason'], ['remote_cancel_pending_missing', 'remote_cancel_pending_status'], true))) return false;
+        // Do not automatically erase a booking if no customer cancellation email can be addressed.
+        if (!filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN)) return false;
+        $customer = self::db()->select('email')->get_where('users', ['id' => (int) $local['id_users_customer']])->row_array();
+        if (!filter_var($customer['email'] ?? '', FILTER_VALIDATE_EMAIL)) return false;
         if ($revision !== null && (($revision['event']['status'] ?? '') !== 'CANCELLED' ||
             ($revision['event']['id'] ?? '') !== $state['uid'] || !empty($revision['recurring']))) return false;
         return true;
