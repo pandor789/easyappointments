@@ -56,9 +56,30 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
             <div><strong id="rdv-future"></strong><?= $t('À venir','Upcoming') ?></div>
             <div><strong id="rdv-kept"></strong><?= $t('Protégés','Protected') ?></div>
         </div>
-        <p id="rdv-warning"><?= $t('Cette action irréversible couvre toutes les pages, même les rendez-vous masqués par les filtres. La synchronisation retirera les copies Baïkal vérifiées des rendez-vous supprimés, passés comme futurs. Seuls les rendez-vous à venir déclenchent un e-mail d’annulation.',
-            'This irreversible action affects all pages, including filtered appointments. Sync will remove verified Baikal copies of deleted bookings, past and future. Only future appointments trigger cancellation emails.') ?></p>
-        <p id="rdv-mail"></p>
+        <p id="rdv-warning"><?= $t('Cette action irréversible couvre toutes les pages, même les rendez-vous masqués par les filtres. La synchronisation retirera les copies Baïkal vérifiées, y compris les anciennes. Les filtres ci-dessous changent uniquement l’affichage.',
+            'This irreversible action affects all pages, including filtered appointments. Sync will remove verified Baikal copies of deleted bookings, past and future. Filters only affect the display.') ?></p>
+        <div class="rdv-audit-head">
+            <label for="rdv-scope"><?= $t('Détail des rendez-vous','Appointment details') ?></label>
+            <select id="rdv-scope" class="form-select form-select-sm">
+                <option value="all"><?= $t('Tous','All') ?></option>
+                <option value="missing"><?= $t('Sans e-mail valide','Missing or invalid email') ?></option>
+                <option value="protected"><?= $t('Protégés','Protected') ?></option>
+                <option value="selected"><?= $t('Sélectionnés','Selected') ?></option>
+            </select>
+        </div>
+        <div id="rdv-audit" tabindex="0" role="region" aria-labelledby="rdv-owner"></div>
+        <div id="rdv-fix" hidden>
+            <p id="rdv-fix-note"></p>
+            <label for="rdv-fix-input"><?= $t('Pour rétablir uniquement le lien local, saisissez','To restore only the local link, enter') ?> <strong id="rdv-fix-phrase"></strong></label>
+            <input id="rdv-fix-input" class="form-control my-2" autocomplete="off">
+            <button type="button" class="btn btn-primary" id="rdv-fix-apply" disabled><?= $t('Vérifier et rétablir le lien','Verify and restore link') ?></button>
+            <button type="button" class="btn btn-light" id="rdv-fix-back"><?= $t('Annuler','Cancel') ?></button>
+        </div>
+        <label id="rdv-waiver" hidden>
+            <input class="form-check-input" type="checkbox" id="rdv-include">
+            <span id="rdv-waiver-text"></span>
+        </label>
+        <p id="rdv-mail" aria-live="polite"></p>
         <div id="rdv-check">
             <label for="rdv-confirm"><?= $t('Pour confirmer, saisissez','To confirm, type') ?> <strong id="rdv-phrase"></strong></label>
             <input id="rdv-confirm" class="form-control mt-2" type="text" autocomplete="off" spellcheck="false">

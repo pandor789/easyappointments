@@ -688,7 +688,7 @@ class Caldav_journal
                     throw new RuntimeException('Choose a new free slot; the external event is read-only.');
                 }
                 // Local deletion is intentional only if a tombstone exists.
-                if (!$local && !in_array($state['action'], ['delete', null], true)) {
+                if (!$local && !in_array($state['action'], ['delete', 'bulk_delete', null], true)) {
                     throw new RuntimeException('Missing local record without a deletion intent.');
                 }
                 if ($local && !$remote) {
@@ -891,13 +891,17 @@ class Caldav_journal
         self::assertOwned($provider, $row['uid'], (int) $row['appointment_id']);
         $remote = $CI->caldav_sync->get_event_revision($provider, $row['uid']);
 
-        if ($row['action'] === 'delete') {
+        if (in_array($row['action'],['delete','bulk_delete'],true)) {
             if ($remote === null) {
                 self::completeDelete($row);
                 return;
             }
             if (!$row['remote_etag']) {
                 throw new Caldav_revision_conflict('Cannot delete an unverified remote revision.');
+            }
+            // A whole-agenda preview never authorizes removing a newer revision.
+            if ($row['action'] === 'bulk_delete' && $remote['etag'] !== $row['remote_etag']) {
+                throw new Caldav_revision_conflict('Baikal copy changed after preview.');
             }
             // Customer/admin explicitly cancelled an owned mirror. No external event is modified.
             $CI->caldav_sync->delete_event($provider, $row['uid'], $remote['etag']);

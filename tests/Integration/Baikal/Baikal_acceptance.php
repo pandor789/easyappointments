@@ -1349,13 +1349,44 @@ class Baikal_acceptance extends EA_Controller
         $previewCalendar = fn() => $post('data_maintenance/preview',$bulk)['plan'];
         $executeCalendar = fn($preview) => $post('data_maintenance/execute',$bulk+[
             'fingerprint'=>$preview['fingerprint'],'confirmation'=>$preview['phrase']]);
+        // Exercise local-only repair of a known owned mirror and reject any guess.
+        $link = Caldav_journal::row($this->provider,$futureId);
+        $linkKey = ['id'=>$link['id']];
+        $beforeRepair = $this->events();
+        $mailBeforeRepair = count($messages());
+        $originalJob = $job($futureId);
+        $this->db->update('appointments',['id_caldav_calendar'=>null],['id'=>$futureId]);
+        $this->db->update('caldav_journal',['ownership'=>'legacy','state'=>'held'],$linkKey);
+        $attemptRepair = fn($preview,$phrase) => ($this->guardedPost)('data_maintenance/relink',$bulk+[
+            'appointment_id'=>$futureId,'confirmation'=>$phrase,'fingerprint'=>$preview['fingerprint']]);
+        $review = $previewCalendar();
+        $this->verify($review['blocked']===1 && array_column($review['details'],'problem','id')[$futureId]==='unverified' &&
+            $attemptRepair($review,'RELIER '.$futureId)->getStatusCode()===409,
+            'Legacy ownership must never be promoted from the review dialog.');
+        $this->db->update('caldav_journal',['ownership'=>'owned','remote_etag'=>'"wrong-etag"'],$linkKey);
+        $review=$previewCalendar();
+        $this->verify(array_column($review['details'],'problem','id')[$futureId]==='relink' &&
+            $attemptRepair($review,'RELIER '.$futureId)->getStatusCode()===409,'Accepted an unverified DAV revision.');
+        $this->db->update('caldav_journal',['remote_etag'=>$link['remote_etag']],$linkKey);
+        $this->verify($attemptRepair($review,'RELIER '.$futureId)->getStatusCode()===409,'Stale repair accepted.');
+        $review=$previewCalendar();
+        $this->verify($attemptRepair($review,'')->getStatusCode()===409,'Repair did not require explicit confirmation.');
+        $this->verify($attemptRepair($review,'RELIER '.$futureId)->getStatusCode()===200 &&
+            $this->appointments_model->find($futureId)['id_caldav_calendar']===$link['uid'] &&
+            Caldav_journal::row($this->provider,$futureId)['state']==='clean' &&
+            $this->events()===$beforeRepair && count($messages())===$mailBeforeRepair && $job($futureId)===$originalJob,
+            'Verified repair did not restore exactly one local link without mail or remote modifications.');
+        $this->passed('Protected records: denied legacy, wrong ETag, expired scope and missing consent, restored verified owned link locally');
         setting(['customer_notifications'=>'0']);
         $disabledMail = $previewCalendar();
         $this->verify($disabledMail['reason']==='mail_disabled','Future cancellation allowed with client mail disabled.');
         setting(['customer_notifications'=>'1']);
         $email = $customer['email'];
         $this->db->update('users',['email'=>'broken'],['id'=>$customer['id']]);
-        $this->verify($previewCalendar()['reason'] === 'missing_email','Invalid customer address was not detected.');
+        $bad=$previewCalendar();
+        $this->verify($bad['missing']===1 && $bad['notify']===0 && $bad['selectedCount']===1 &&
+            !$bad['includeMissing'] && array_column($bad['details'],'mail','id')[$futureId]==='invalid',
+            'Invalid customer address was not excluded from the standard plan.');
         $this->db->update('users',['email'=>$email],['id'=>$customer['id']]);
         Appointment_notification_outbox::process($t+3400);
         Appointment_notification_outbox::process($t+3431);
@@ -1566,6 +1597,56 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($this->db->get_where('mail_attempts',['id'=>$fault])->row()->state==='uncertain'
             && count($probes())===1 && $beforeProbe===$snapshot(), 'A failed handoff must remain uncertain without replay.');
         $this->passed('Mailpit admin probe, forced self-address, request guard, throttling, untouched outbox and calendars');
+        // Disconnected restored appointments use only disposable local data and Mailpit.
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $newLocal = function(string $suffix,string $address) use ($fixture,$second): int {
+            $this->db->insert('users',array_replace($second,['email'=>$address]));
+            $cid=(int)$this->db->insert_id();
+            $this->db->insert('appointments',array_replace($fixture,[
+                'hash'=>'exempt00000'.$suffix,'id_users_customer'=>$cid,
+                'start_datetime'=>$this->day(32,'10:00:00'),'end_datetime'=>$this->day(32,'10:30:00')]));
+            return (int)$this->db->insert_id();
+        };
+        $a=$newLocal('1','');
+        $b=$newLocal('2','malformed');
+        $c=$newLocal('3','eligible@example.org');
+        $none=$newLocal('4','protected@example.org');
+        $this->db->update('appointments',['id_caldav_calendar'=>'untrusted-fixture'],['id'=>$none]);
+        $davBefore=$this->events();
+        $standard=$previewCalendar();
+        $this->verify($standard['batch']===1 && $standard['missing']===2 && $standard['blocked']===1 &&
+            $standard['notify']===1 && count($standard['details'])===4 && !str_contains(json_encode($standard),'@') &&
+            !str_contains(json_encode($standard),'untrusted-fixture'), 'Default mixed plan scope or privacy failure.');
+        $pick=fn()=>$post('data_maintenance/preview',$bulk+['include_missing'=>'1'])['plan'];
+        $except=$pick();
+        $this->verify($except['batch']===3 && $except['phrase']!==$standard['phrase'] &&
+            $except['fingerprint']!==$standard['fingerprint'] && $except['notify']===1,'Exception was not scoped.');
+        $submit=fn($p,$ack,$phrase)=>($this->guardedPost)('data_maintenance/execute',$bulk+[
+            'fingerprint'=>$p['fingerprint'],'confirmation'=>$phrase,'include_missing'=>'1','ack_missing'=>$ack]);
+        $this->verify($submit($except,'0',$except['phrase'])->getStatusCode()>=400 &&
+            $submit($except,'1',$standard['phrase'])->getStatusCode()>=400,'Missing or reused confirmation allowed a silent cancellation.');
+        $cid=$this->appointments_model->find($b)['id_users_customer'];
+        $this->db->update('users',['email'=>'fixed@example.org'],['id'=>$cid]);
+        $this->verify($submit($except,'1',$except['phrase'])->getStatusCode()>=400 && $this->appointments_model->find($b),
+            'Email correction did not invalidate the confirmation.');
+        $this->db->update('users',['email'=>'malformed'],['id'=>$cid]);
+        $except=$pick();
+        $result=$post('data_maintenance/execute',$bulk+['fingerprint'=>$except['fingerprint'],
+            'confirmation'=>$except['phrase'],'include_missing'=>'1','ack_missing'=>'1']);
+        $this->verify($result['processed']===3 && $result['silent']===2 && $result['queued']===1 &&
+            $result['plan']['blocked']===1 && !$job($a) && !$job($b) && $job($c)['kind']==='delete' &&
+            $this->appointments_model->find($none) && $davBefore===$this->events() &&
+            $this->db->where_in('appointment_id',[$a,$b])->where('state','waived')->count_all_results('mail_attempts')===2,
+            'Exception modified protected data or suppressed a valid notification.');
+        Appointment_notification_outbox::process($t+3900);
+        Appointment_notification_outbox::process($t+3931);
+        $this->verify($job($c)['state']==='sent' && count(array_filter($inbox(),fn($msg)=>
+            in_array('eligible@example.org',array_column($msg['To'],'Address'),true)))===1 &&
+            $this->db->where_in('appointment_id',[$a,$b])->where('state','accepted')->count_all_results('mail_attempts')===0,
+            'Incorrect SMTP recipients after an exception.');
+        $this->db->delete('appointments',['id'=>$none]);
+        $this->passed('Mixed batch: missing and invalid addresses waived explicitly, valid recipient gets one message, protected appointment retained');
     }
 
     private function recoverySetup(): void

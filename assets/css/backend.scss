@@ -786,7 +786,21 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
     .btn-danger { background:#b11c35; border-color:#b11c35; border-radius: .8rem; }
     .btn-danger:hover { background:#94152a; }
     #rdv-clear { padding: .95rem 1.45rem; font-size:1.05rem; font-weight:600; }
-    #rdv-review { max-width:min(94vw,560px); max-height: 92dvh; padding:clamp(1rem,3vw,1.9rem); border:0; border-radius:1.25rem; color:#17314b; margin:auto; }
+    #rdv-review { width:min(94vw,820px); max-width:94vw; max-height: 92dvh; padding:clamp(1rem,3vw,1.9rem); border:0; border-radius:1.25rem; color:#17314b; margin:auto; }
+    .rdv-audit-head { display:flex; align-items:center; justify-content:space-between; gap:.35rem; flex-wrap:wrap; font-weight:600; }
+    #rdv-scope { width:auto; max-width:100%; }
+    #rdv-audit { max-height:clamp(155px,30dvh,350px); overflow:auto; margin:.6rem 0 1rem; border:1px solid #d5e0ed; border-radius:.85rem; }
+    .rdv-audit-line { padding:.65rem .85rem; display:grid; gap:.3rem; font-size:.9rem; overflow-wrap:anywhere; }
+    .rdv-audit-line + .rdv-audit-line { border-top:1px solid #dbe5ed; }
+    .rdv-audit-line small { font-size:.86rem; color:#3e5874; }
+    .rdv-audit-line .btn { justify-self:start; white-space:normal; }
+    .rdv-audit-line[data-mode=kept] { background:#f0f5fa; }
+    .rdv-audit-line[data-mode=missing], #rdv-waiver { background:#fff5e0; color:#713c02; }
+    #rdv-waiver, #rdv-fix { padding: .8rem 1rem; margin:.75rem 0; border-radius:.75rem; }
+    #rdv-waiver { cursor:pointer; display:flex; align-items:start; gap:.65rem; }
+    #rdv-waiver .form-check-input { flex:none; }
+    #rdv-fix { background:#ebf4ff; }
+    #rdv-mail { font-weight:600; }
     #rdv-review::backdrop { background:#0a1f3a77; }
     #rdv-review-title { font-size:1.48rem; font-weight:650; }
     #rdv-owner { color:#972238; font-weight:600; overflow-wrap:anywhere; }

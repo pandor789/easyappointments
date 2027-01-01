@@ -7,6 +7,7 @@ $m = vars('mail_info');
 $smtp = $m['transport'];
 $counts = $m['counts'];
 $labels = [
+    'waived'=>$t('Sans envoi confirmé','Explicitly skipped'),
     'customer'=>$t('Client','Customer'), 'provider'=>$t('Prestataire','Provider'),
     'secretary'=>$t('Secrétariat','Secretary'), 'admin'=>'Admin',
     'create'=>$t('Création','Booking'), 'update'=>$t('Modification','Change'),

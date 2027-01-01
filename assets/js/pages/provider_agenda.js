@@ -214,76 +214,172 @@ document.addEventListener('DOMContentLoaded', () => {
     el('refresh').onclick = () => { announce(); refresh(); };
 
     if (!dialog) return;
-    const input = el('confirm'), apply = el('apply');
+    const input = el('confirm'), apply = el('apply'), include = el('include'), scope = el('scope');
+    let fix = null, loading = false, owner = '', serial = 0;
+    const problems = {
+        google:t('Lien Google actif. Vérifiez le compte Google.','Check the Google calendar link.'),
+        customer:t('Fiche client introuvable ou rôle incorrect. Vérifiez les clients.','Customer missing or invalid. Review customers.'),
+        unknown:t('Identifiant Baïkal sans historique vérifiable.','Calendar ID without verified history.'),
+        offline:t('Connexion Baïkal désactivée. Vérifiez la source d’origine.','Baikal disabled. Review the original source.'),
+        archive:t('Restauration locale avec un ancien lien.','Local archive with a historic mapping.'),
+        other_source:t('Autre prestataire ou ancien calendrier. Vérifiez la source.','Another provider or previous calendar. Review source.'),
+        unverified:t('Origine ou version non vérifiée. Audit Baïkal nécessaire.','Unverified source or revision. Review Baikal.'),
+        modified:t('Modification locale non vérifiée. Contrôlez la synchronisation.','Unverified local edit. Check sync.'),
+        mismatch:t('Identifiants de calendrier différents. Vérifiez les doublons.','Calendar IDs differ. Check duplicates.'),
+        pending:t('Opération Baïkal en attente. Contrôlez le journal.','Pending Baikal operation. Check the journal.'),
+        conflict:t('Conflit de synchronisation à examiner dans Baïkal.','Review the sync conflict in Baikal.'),
+        relink:t('Lien local suspendu ou incomplet. Vérification possible.','Local link missing or suspended. Verification available.'),
+    };
+    const mail = {
+        notify:t('Annulation par e-mail','Cancellation email'),
+        past:t('Déjà commencé · aucun envoi','Already started · no mail'),
+        disabled:t('Notifications client désactivées','Customer notifications disabled'),
+        absent:t('Adresse absente','Missing address'),
+        invalid:t('Adresse invalide','Invalid address'),
+    };
+    const lacks = r => ['absent','invalid'].includes(r.mail);
     const check = () => {
-        apply.disabled = clearing || !plan?.batch || Boolean(plan.reason) || input.value !== plan.phrase;
+        const busy = clearing || loading;
+        el('dismiss').disabled = clearing;
+        const blocked = !plan?.batch || Boolean(plan?.reason) || Boolean(fix);
+        el('check').hidden = apply.hidden = blocked;
+        apply.disabled = busy || blocked || plan?.includeMissing !== include.checked || input.value !== plan?.phrase;
+        include.disabled = busy || Boolean(fix);
+        input.disabled = busy;
+        scope.disabled = busy || Boolean(fix);
+        el('fix-back').disabled = busy;
+        el('fix-apply').disabled = busy || !fix || el('fix-input').value !== 'RELIER '+fix?.id;
+        el('fix').hidden = !fix;
+        el('audit').querySelectorAll('button').forEach(b=>b.disabled=busy||Boolean(fix));
     };
-    input.oninput = check;
-    dialog.oncancel = event => { if (clearing) event.preventDefault(); };
-    dialog.onclose = () => { plan = null; input.value=''; check(); };
-    el('dismiss').onclick = () => { if (!clearing) dialog.close(); };
-    el('clear').onclick = async () => {
-        if (!provider.value || clearing || dialog.open || editing) return;
-        clearTimeout(pending);
-        const revision = generation;
-        const owner = provider.value;
-        el('clear').disabled = true; announce();
-        try {
-            const data = await maintenance('preview');
-            if (owner !== provider.value || revision !== generation || root.hidden || editing) return;
-            plan = data.plan;
-            input.value = '';
-            el('owner').textContent = plan.name+' · n° '+owner;
-            el('prior').textContent = plan.prior;
-            el('future').textContent = plan.future;
-            el('kept').textContent = plan.blocked;
-            const issues = {
-                mail_disabled:t('Activez les notifications aux clients avant de continuer.','Enable customer notifications before continuing.'),
-                missing_email:t('Adresse client absente ou invalide. Rendez-vous concernés','Missing or invalid address. Affected appointments')+' · '+plan.missing,
-                google_legacy:t('Les agendas Google sont protégés contre la suppression groupée.','Google calendars are protected from bulk changes.'),
-            };
-            el('mail').textContent = issues[plan.reason] || (!plan.batch ?
-                t('Aucun rendez-vous éligible.','No eligible appointments.') :
-                plan.future ? t('Vérifiez que les tâches de synchronisation et d’envoi d’e-mails sont actives. Les messages sont mis en file après confirmation.',
-                'Verify that sync and mail workers are active. Messages are queued after confirmation.') :
-                t('Aucun e-mail ne sera envoyé.','No emails will be sent.'));
-            el('phrase').textContent = plan.phrase;
-            el('progress').textContent = '';
-            apply.textContent = t('Supprimer','Delete')+' '+(plan.prior+plan.future)+t(' rendez-vous',' appointments');
-            el('check').hidden = apply.hidden = Boolean(plan.reason) || !plan.batch;
-            check(); dialog.showModal();
-        } catch { announce(t('Aperçu impossible. Aucun changement.','Preview failed. No changes.')); }
-        finally { if (revision === generation) el('clear').disabled = false; }
-    };
-    apply.onclick = async () => {
-        check();
-        if (apply.disabled || !dialog.open) return;
-        const owner = provider.value, total = plan.future+plan.prior, confirmation = input.value;
-        let done = 0, queued = 0, message;
-        clearing = true;
-        input.disabled = el('dismiss').disabled = apply.disabled = true;
-        try {
-            while (plan.batch && !plan.reason && owner === provider.value && plan.phrase === confirmation) {
-                el('progress').textContent = t('Traitement en cours','Processing')+' · '+done+' / '+total;
-                const r = await maintenance('execute',{fingerprint:plan.fingerprint,confirmation});
-                if (r.processed !== plan.batch || r.processed+done > total) throw Error('stale');
-                done += r.processed; queued += r.queued;
-                plan = r.plan;
+    const resetCode = () => { input.value=''; el('fix-input').value=''; fix=null; };
+    const renderRows = () => {
+        const box = el('audit');
+        box.replaceChildren();
+        const matches = plan.details.filter(r=>scope.value==='all' || (scope.value==='missing' && lacks(r)) ||
+            (scope.value==='selected' && r.selected) || (scope.value==='protected' && r.problem));
+        matches.sort((a,b)=>Number(lacks(b))-Number(lacks(a)) || Number(!!b.problem)-Number(!!a.problem));
+        for (const r of matches) {
+            const line = node('div','rdv-audit-line');
+            line.dataset.mode = r.problem ? 'kept' : lacks(r) ? 'missing' : 'regular';
+            line.dataset.appointment = r.id;
+            line.append(node('strong','','#'+r.id+' · '+(r.client || t('Fiche à vérifier','Review record'))+
+                ' · '+date(r.start)+' '+clock(r.start)+' – '+(date(r.end)===date(r.start)?'':date(r.end)+' ')+clock(r.end)));
+            const choice = r.selected ? t('Supprimer','Delete') : t('Conserver','Keep');
+            let detail = r.problem ? problems[r.problem] : mail[r.mail];
+            if (lacks(r) && r.selected) detail += t(' · aucun envoi',' · no email');
+            if (r.mirror) detail += t(' · copie Baïkal à retirer',' · remove Baikal copy');
+            line.append(node('small','',choice+' · '+detail));
+            if (r.problem==='relink' && root.dataset.edit==='1') {
+                const b=node('button','btn btn-sm btn-outline-primary',t('Régulariser','Repair'));
+                b.type='button';
+                b.onclick=()=>{
+                    if (loading || clearing || fix) return;
+                    resetCode(); fix=r;
+                    el('fix-note').textContent='#'+r.id+' · '+t('Contrôle en lecture seule dans Baïkal. Aucun rendez-vous supprimé, aucun e-mail.','Read-only check in Baikal. No booking deleted or email sent.');
+                    el('fix-phrase').textContent='RELIER '+r.id;
+                    check(); el('fix-input').focus();
+                };
+                line.append(b);
+            } else if (lacks(r) || r.problem) {
+                const customer = lacks(r) || r.problem==='customer';
+                const a=node('a','small',customer?t('Ouvrir les clients','Open customers'):r.problem==='google'?t('Intégrations','Integrations'):t('Examiner dans les paramètres Baïkal','Review Baikal settings'));
+                a.href=App.Utils.Url.siteUrl(customer?'customers':r.problem==='google'?'integrations':'caldav_settings');
+                a.target='_blank'; a.rel='noopener noreferrer';
+                line.append(a);
             }
-            if (done !== total) throw Error('incomplete');
-            message = t('Rendez-vous supprimés','Appointments deleted')+' · '+done+'   —   '+
+            box.append(line);
+        }
+        if (!matches.length) box.append(node('div','rdv-audit-line',t('Aucun résultat','No results')));
+        box.scrollTop=0;
+    };
+    const preview = async () => {
+        const key=++serial, revision=generation;
+        loading=true; resetCode(); check();
+        el('clear').disabled=true;
+        el('progress').textContent=t('Vérification…','Checking…');
+        try {
+            const data=await maintenance('preview',{include_missing:include.checked?'1':'0'});
+            if (key!==serial || owner!==provider.value || revision!==generation || root.hidden || editing) return;
+            plan=data.plan;
+            el('owner').textContent=plan.name+' · n° '+owner+' · '+plan.zoneName;
+            el('prior').textContent=plan.prior;
+            el('future').textContent=plan.future;
+            el('kept').textContent=plan.blocked;
+            include.checked=plan.includeMissing;
+            el('waiver').hidden=!plan.missing;
+            el('waiver-text').textContent=t('Inclure sans aucun e-mail les rendez-vous futurs sans adresse valide','Include future appointments without valid addresses and send no mail for them')+' ('+plan.missing+'). '+t('Les autres clients restent notifiés.','Other customers still receive their notifications.');
+            const stats = t('À supprimer','To delete')+' · '+plan.selectedCount+'    /    '+t('Clients à notifier','Client notices')+' · '+plan.notify+
+                '    /    '+t('Copies Baïkal','Baikal copies')+' · '+plan.mirrors;
+            const issues={
+                mail_disabled:t('Activez les notifications aux clients pour les adresses valides.','Enable customer notifications for valid addresses.'),
+                google_legacy:t('Compte Google actif. Agenda protégé.','Active Google account. Protected calendar.'),
+                missing_email:t('Corrigez les adresses ou confirmez l’exception ci-dessus.','Correct the addresses or confirm the exception above.'),
+            };
+            el('mail').textContent=issues[plan.reason] || (plan.batch ? stats : t('Aucun rendez-vous éligible.','No eligible appointments.'));
+            el('phrase').textContent=plan.phrase;
+            el('progress').textContent='';
+            apply.textContent=t('Supprimer','Delete')+' '+plan.selectedCount+t(' rendez-vous',' appointments');
+            renderRows();
+            if (!dialog.open) dialog.showModal();
+        } catch {
+            if (key!==serial) return;
+            plan=null;
+            if (dialog.open) dialog.close();
+            announce(t('Aperçu indisponible. Refaites le contrôle.','Preview unavailable. Check again.'));
+        } finally {
+            if (key===serial) {loading=false; el('clear').disabled=false; check();}
+        }
+    };
+    input.oninput=el('fix-input').oninput=check;
+    el('fix-back').onclick=()=>{resetCode(); check();};
+    el('fix-apply').onclick=async()=>{
+        if (el('fix-apply').disabled || !fix || !plan || owner!==provider.value) return;
+        clearing=true; check();
+        const id=fix.id;
+        let message;
+        try {
+            await maintenance('relink',{appointment_id:id,fingerprint:plan.fingerprint,confirmation:el('fix-input').value,
+                include_missing:plan.includeMissing?'1':'0'});
+            message=t('Lien local rétabli. Vérifiez un nouvel aperçu.','Local link restored. Review a new preview.');
+        } catch {
+            message=t('Lien non confirmé. Contrôlez la source, la version distante et les doublons avant de réessayer.','Link unconfirmed. Check source, remote revision and duplicates before retrying.');
+        } finally {
+            clearing=false; dialog.close(); announce('#'+id+' · '+message); refresh(true); el('feedback').focus();
+        }
+    };
+    scope.onchange=()=>{ if (plan) {input.value='';renderRows();check();} };
+    include.onchange=preview;
+    dialog.oncancel=event=>{ if (clearing || loading) event.preventDefault(); };
+    dialog.onclose=()=>{ ++serial; loading=false; plan=null; resetCode(); check(); };
+    el('dismiss').onclick=()=>{ if (!clearing && !loading) dialog.close(); };
+    el('clear').onclick=()=>{
+        if (!provider.value || clearing || loading || dialog.open || editing) return;
+        clearTimeout(pending); owner=provider.value; include.checked=false; scope.value='all'; announce(); preview();
+    };
+    apply.onclick=async()=>{
+        if (apply.disabled || clearing || loading || !plan || !dialog.open || provider.value!==owner || fix) return;
+        const total=plan.selectedCount, confirmation=input.value, silentMode=include.checked;
+        let done=0, queued=0, silent=0, message;
+        clearing=true; check();
+        try {
+            while (plan.batch && !plan.reason && owner===provider.value && plan.phrase===confirmation) {
+                el('progress').textContent=t('Traitement en cours','Processing')+' · '+done+' / '+total;
+                const r=await maintenance('execute',{fingerprint:plan.fingerprint,confirmation,
+                    include_missing:silentMode?'1':'0',ack_missing:silentMode?'1':'0'});
+                if (r.processed!==plan.batch || r.processed+done>total) throw Error('stale');
+                done+=r.processed; queued+=r.queued; silent+=r.silent; plan=r.plan;
+            }
+            if (done!==total) throw Error('incomplete');
+            message=t('Rendez-vous supprimés','Appointments deleted')+' · '+done+'   —   '+
                 t('Annulations en file d’envoi','Cancellations queued')+' · '+queued+'   —   '+
+                t('Sans e-mail par exception','Skipped by exception')+' · '+silent+'   —   '+
                 t('Protégés','Protected')+' · '+plan.blocked;
         } catch {
-            message = t('Traitement interrompu. Suppressions confirmées','Processing stopped. Confirmed deletions')+' · '+done+' / '+total+
-                t('. Contrôlez les rendez-vous restants et refaites un aperçu.','. Review the remaining bookings and preview again.');
+            message=t('Traitement interrompu. Suppressions confirmées','Processing stopped. Confirmed deletions')+' · '+done+' / '+total+
+                t('. Vérifiez la liste avant de réessayer.','. Review the list before retrying.');
         } finally {
-            clearing = false;
-            input.disabled = el('dismiss').disabled = false;
-            dialog.close();
-            period = 'all'; search.value = '';
-            announce(message); el('feedback').focus();
-            refresh(true);
+            clearing=false; dialog.close(); period='all'; search.value=''; announce(message); el('feedback').focus(); refresh(true);
         }
     };
 });

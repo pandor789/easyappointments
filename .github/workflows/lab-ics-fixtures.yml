@@ -15,6 +15,7 @@ on:
       - lab/owavi-agenda-v5
       - lab/rdv-access-v6
       - lab/rdv-mail-v7
+      - lab/rdv-review-v8
 permissions:
   contents: read
 jobs:
@@ -39,6 +40,8 @@ jobs:
       - name: Lint changed calendar application and acceptance code
         run: |
           php -l application/controllers/Mail_center.php
+          php -l application/libraries/Agenda_cleanup.php
+          php -l application/views/components/provider_agenda.php
           php -l application/libraries/Mail_attempt.php
           php -l application/views/pages/mail_center.php
           php -l application/migrations/075_create_mail_attempts.php

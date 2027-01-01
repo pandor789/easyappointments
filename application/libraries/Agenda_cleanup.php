@@ -12,7 +12,7 @@ final class Agenda_cleanup
     }
 
     /** Caller holds the calendar advisory lock for writes. Only eligible IDs enter the batch. */
-    public static function plan(array $provider): array
+    public static function plan(array $provider, bool $includeMissing = false): array
     {
         $app = get_instance();
         $db = $app->db;
@@ -25,7 +25,7 @@ final class Agenda_cleanup
         $google = filter_var($settings['google_sync'] ?? false,FILTER_VALIDATE_BOOLEAN);
         $emailOn = filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN);
         $role = $app->customers_model->get_customer_role_id();
-        $rows = $db->select('a.*, c.email AS recipient, c.id_roles AS customer_role')
+        $rows = $db->select('a.*, c.email AS recipient, c.id_roles AS customer_role, c.first_name AS client_first, c.last_name AS client_last')
             ->from('appointments a')->join('users c','c.id = a.id_users_customer','left')
             ->where('a.is_unavailability',0)->where('a.id_users_provider',$id)
             ->order_by('a.id','ASC')->get()->result_array();
@@ -36,47 +36,121 @@ final class Agenda_cleanup
             ->order_by('j.id','ASC')->get()->result_array() as $j) {
             $history[$j['appointment_id']][] = $j;
         }
-        $items = $all = $remaining = [];
-        $prior = $future = $blocked = $missing = 0;
+        $items = $all = $remaining = $details = [];
+        $prior = $future = $blocked = $missing = $mirrors = 0;
         $name = trim($provider['first_name'].' '.$provider['last_name']);
-        $context = [session('user_id'),$id,$name,$provider['timezone'],$source,$google,$emailOn];
+        $zoneName = $provider['timezone'];
+        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing];
         foreach ($rows as $a) {
             $aid = (int) $a['id'];
             $journal = $history[$aid] ?? [];
-            $safe = !$google && empty($a['id_google_calendar']) && (int) $a['customer_role'] === $role;
-            $owned = false;
-            foreach ($journal as $entry) {
-                if ($entry['ownership'] !== 'owned' || $entry['state'] === 'held') $safe = false;
-                if ($source && (int) $entry['provider_id'] === $id && $entry['source_key'] === $source) {
-                    $owned = $entry['record_kind'] === 'appointment' &&
-                        in_array($entry['state'],['clean','conflict'],true) &&
-                        $entry['uid'] === $a['id_caldav_calendar'];
-                } elseif ($entry['state'] !== 'deleted') {
-                    $safe = false;
-                }
-            }
-            if ((!empty($a['id_caldav_calendar']) || $journal) && !$owned) $safe = false;
+            $problem = self::protection($a,$journal,$google,$source,(int)$role);
             $later = new DateTimeImmutable($a['start_datetime'],$zone) > $now;
-            $all[$aid] = self::digest([$a,$journal,$safe,$later]);
-            if (!$safe) {
+            $invalid = $later && !filter_var($a['recipient'],FILTER_VALIDATE_EMAIL);
+            $selected = !$problem && (!$invalid || $includeMissing);
+            $all[$aid] = self::digest([$a,$journal,$problem,$later,$selected]);
+            $mail = 'past';
+            if ($problem) {
                 ++$blocked;
+                $mail = 'protected';
             } elseif ($later) {
                 ++$future;
-                if (!filter_var($a['recipient'],FILTER_VALIDATE_EMAIL)) ++$missing;
+                $mail = $emailOn ? 'notify' : 'disabled';
+                if ($invalid) {
+                    ++$missing;
+                    $mail = trim((string)$a['recipient']) === '' ? 'absent' : 'invalid';
+                }
             } else {
                 ++$prior;
             }
-            if (!$safe || count($items) >= self::LIMIT) {
+            $mirror = $selected && !empty($a['id_caldav_calendar']);
+            if ($mirror) ++$mirrors;
+            $details[] = ['id'=>$aid,'start'=>$a['start_datetime'],'end'=>$a['end_datetime'],
+                'client'=>(int)$a['customer_role']===(int)$role ? trim($a['client_first'].' '.$a['client_last']) : '',
+                'mail'=>$mail,'problem'=>$problem,'selected'=>$selected,'mirror'=>$mirror];
+            if (!$selected || count($items) >= self::LIMIT) {
                 $remaining[$aid] = $all[$aid];
                 continue;
             }
-            $items[] = ['id'=>$aid,'future'=>$later,'recipient'=>hash('sha256',(string) $a['recipient'])];
+            $items[] = ['id'=>$aid,'future'=>$later,'silent'=>$invalid,'recipient'=>hash('sha256',(string)$a['recipient'])];
         }
-        $reason = $google ? 'google_legacy' : ($future && !$emailOn ? 'mail_disabled' : ($missing ? 'missing_email' : null));
-        $phrase = 'VIDER ' . $id;
+        $notify = $future - $missing;
+        $selectedCount = $prior + $notify + ($includeMissing ? $missing : 0);
+        $reason = $google ? 'google_legacy' : ($notify && !$emailOn ? 'mail_disabled' :
+            (!$selectedCount && $missing ? 'missing_email' : null));
+        $phrase = 'VIDER ' . $id . ($includeMissing ? ' SANS EMAIL' : '');
         $fingerprint = self::digest([$context,$all]);
         $next = self::digest([$context,$remaining]);
-        return compact('items','fingerprint','next','name','blocked','future','prior','missing','reason','phrase','dav');
+        return compact('items','fingerprint','next','name','blocked','future','prior','missing','reason','phrase','dav',
+            'includeMissing','selectedCount','notify','details','mirrors','zoneName');
+    }
+
+    /** Only a current, independently owned and acknowledged calendar copy may be removed. */
+    private static function protection(array $a, array $journal, bool $google, ?string $source, int $role): ?string
+    {
+        if ($google || !empty($a['id_google_calendar'])) return 'google';
+        if ((int)$a['customer_role'] !== $role) return 'customer';
+        $uid = $a['id_caldav_calendar'];
+        if (!$journal) return empty($uid) ? null : 'unknown';
+        if (!$source) return 'offline';
+        if (!empty($a['owavi_local_restore'])) return 'archive';
+        $match = null;
+        foreach ($journal as $entry) {
+            if ($entry['ownership'] !== 'owned' || $entry['record_kind'] !== 'appointment') return 'unverified';
+            if ((int)$entry['provider_id'] !== (int)$a['id_users_provider'] || $entry['source_key'] !== $source) {
+                if ($entry['state'] !== 'deleted') return 'other_source';
+                continue;
+            }
+            $match = $entry;
+        }
+        if (!$match) return 'other_source';
+        if ($match['state'] === 'pending') return 'pending';
+        if ($match['state'] === 'conflict') return 'conflict';
+        if (!in_array($match['state'],['clean','held'],true) || !empty($match['action']) ||
+            !$match['remote_etag'] || !$match['uid'] || str_contains($match['uid'],'-RECURRENCE-') ||
+            in_array($match['reason'],['calendar_source_changed','detached_mapping_unverified'],true)) return 'unverified';
+        if ($uid && $uid !== $match['uid']) return 'mismatch';
+        if (!$match['local_hash'] || !hash_equals($match['local_hash'],Caldav_journal::localHash($a))) return 'modified';
+        if (!$uid || $match['state']==='held') return count($journal) === 1 ? 'relink' : 'unverified';
+        return null;
+    }
+
+    /** Recheck a single previously owned mapping. Read from DAV, change only its local linkage. */
+    public static function relink(array $provider, array $plan, int $aid, string $confirmation): void
+    {
+        self::validateTicket($plan);
+        $row = array_column($plan['details'],null,'id')[$aid] ?? [];
+        if (($row['problem']??null) !== 'relink' || $confirmation !== 'RELIER '.$aid) {
+            throw new RuntimeException('Invalid repair request.');
+        }
+        $app = get_instance();
+        $db = $app->db;
+        $state = Caldav_journal::row($provider,$aid);
+        $app->load->library('caldav_sync');
+        $remote = $app->caldav_sync->get_event_revision($provider,$state['uid']);
+        if (!$remote || $remote['recurring'] || $remote['etag'] !== $state['remote_etag'] ||
+            $remote['event']['id'] !== $state['uid'] || $remote['event']['status'] === 'CANCELLED' ||
+            $remote['event']['start_datetime'] !== $row['start'] || $remote['event']['end_datetime'] !== $row['end']) {
+            throw new RuntimeException('Remote revision cannot be verified.');
+        }
+        if (!$db->trans_begin()) throw new RuntimeException('Repair unavailable.');
+        try {
+            $local = $db->get_where('appointments',['id'=>$aid,'id_users_provider'=>$provider['id'],'is_unavailability'=>0])->row_array();
+            if (!$local || self::plan($provider,$plan['includeMissing'])['fingerprint'] !== $plan['fingerprint'] ||
+                $db->where('id !=',$aid)->where('id_caldav_calendar',$state['uid'])->count_all_results('appointments') ||
+                $db->where('appointment_id !=',$aid)->where('source_key',$state['source_key'])->where('uid',$state['uid'])
+                    ->count_all_results('caldav_journal')) throw new RuntimeException('Repair would be ambiguous.');
+            if (!$local['id_caldav_calendar']) {
+                $local = Caldav_journal::restoreDetachedMapping($provider,$local,$state);
+                if (!$local) throw new RuntimeException('Cannot relink.');
+            }
+            Caldav_journal::ack($provider,$local,$remote['etag'],'owned');
+            if (!$db->trans_status() || !$db->trans_commit()) throw new RuntimeException('Cannot confirm repair.');
+            session([self::TICKET=>null]);
+        } catch (Throwable $e) {
+            $db->trans_rollback();
+            throw $e;
+        }
     }
 
     public static function issue(array $plan): void
@@ -84,21 +158,25 @@ final class Agenda_cleanup
         session([self::TICKET=>['fingerprint'=>$plan['fingerprint'], 'expires'=>time()+600]]);
     }
 
-    /** A transaction per batch includes local deletes, DAV tombstones and future notification intents. */
-    public static function apply(array $provider, array $plan): array
+    private static function validateTicket(array $plan): void
     {
         $ticket = session(self::TICKET);
         if (!is_array($ticket) || $ticket['expires'] < time() || !hash_equals($ticket['fingerprint'],$plan['fingerprint'])) {
             throw new RuntimeException('Request a new preview before clearing appointments.');
         }
+    }
+
+    public static function apply(array $provider, array $plan): array
+    {
+        self::validateTicket($plan);
         $app = get_instance();
         $db = $app->db;
         if (!$db->trans_begin()) throw new RuntimeException('Cannot start calendar transaction.');
         try {
-            $queued = 0;
+            $queued = $silent = 0;
             foreach ($plan['items'] as $item) {
                 $appointmentId = $item['id'];
-                if ($item['future']) {
+                if ($item['future'] && !$item['silent']) {
                     Appointment_notification_outbox::withIntent('delete', true, '',
                         fn() => $app->appointments_model->delete($appointmentId), $item['recipient']);
                     $job = $db->get_where('appointment_notification_outbox',
@@ -107,9 +185,24 @@ final class Agenda_cleanup
                     ++$queued;
                 } else {
                     $app->appointments_model->delete($appointmentId);
+                    if ($item['silent']) {
+                        // Only the specifically confirmed missing/invalid recipients. No staff mail either.
+                        if (!$plan['includeMissing'] || !$db->insert('mail_attempts', [
+                            'appointment_id'=>$appointmentId,'kind'=>'delete','audience'=>'customer',
+                            'staff_id'=>null,'state'=>'waived','created_at'=>gmdate('Y-m-d H:i:s')])) {
+                            throw new RuntimeException('Cannot record notification exception.');
+                        }
+                        ++$silent;
+                    }
+                }
+                if ($plan['dav'] && !$db->where('appointment_id',$appointmentId)
+                    ->where('provider_id',(int)$provider['id'])->where('source_key',Caldav_journal::source($provider['settings']))
+                    ->where('action','delete')->where('state','pending')->where('ownership','owned')
+                    ->update('caldav_journal',['action'=>'bulk_delete'])) {
+                    throw new RuntimeException('Calendar intent could not be scoped.');
                 }
             }
-            $next = self::plan($provider);
+            $next = self::plan($provider,$plan['includeMissing']);
             if (!hash_equals($plan['next'],$next['fingerprint']) || !$db->trans_status() || !$db->trans_commit()) {
                 throw new RuntimeException('Agenda changed during processing.');
             }
@@ -118,6 +211,6 @@ final class Agenda_cleanup
             throw $e;
         }
         self::issue($next);
-        return [$next,$queued];
+        return [$next,$queued,$silent];
     }
 }

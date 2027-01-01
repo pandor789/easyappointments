@@ -68,7 +68,8 @@ final class Data_maintenance extends EA_Controller
         $prior = 0;
         $reason = null;
         if ($kind === 'calendar') {
-            return Agenda_cleanup::plan($this->provider($id));
+            if (cannot('view', PRIV_APPOINTMENTS)) throw new RuntimeException('Forbidden');
+            return Agenda_cleanup::plan($this->provider($id),$this->input->post('include_missing') === '1');
         } elseif ($kind === 'customers') {
             // No FK cascades, and cancellation emails must have finished before deleting identities.
             $customers = $this->customers_model->get(null, null, null, 'id ASC');
@@ -117,6 +118,28 @@ final class Data_maintenance extends EA_Controller
         } catch (Throwable $e) { json_exception($e); }
     }
 
+    public function relink(): void
+    {
+        if ($this->input->method() !== 'post') { json_response(['success'=>false],405); return; }
+        if (cannot('edit', PRIV_APPOINTMENTS) || cannot('view', PRIV_APPOINTMENTS)) {
+            json_response(['success'=>false],403); return;
+        }
+        $this->output->set_header('Cache-Control: no-store');
+        try {
+            Caldav_journal::lock();
+            try {
+                $provider = $this->provider((int)$this->input->post('provider_id'));
+                $plan = Agenda_cleanup::plan($provider,$this->input->post('include_missing') === '1');
+                if (!hash_equals($plan['fingerprint'],(string)$this->input->post('fingerprint'))) {
+                    throw new RuntimeException('Stale preview.');
+                }
+                Agenda_cleanup::relink($provider,$plan,(int)$this->input->post('appointment_id'),
+                    (string)$this->input->post('confirmation'));
+            } finally { Caldav_journal::unlock(); }
+            json_response(['success'=>true]);
+        } catch (Throwable $e) { json_response(['success'=>false],409); }
+    }
+
     public function execute(): void
     {
         try {
@@ -127,13 +150,15 @@ final class Data_maintenance extends EA_Controller
             Caldav_journal::lock();
             try {
                 $plan = $this->plan($kind, $id);
-                if ($plan['reason'] || !$plan['items'] || request('confirmation') !== $plan['phrase'] ||
+                if (($kind==='calendar' && $plan['includeMissing'] && $this->input->post('ack_missing') !== '1') ||
+                    $plan['reason'] || !$plan['items'] || request('confirmation') !== $plan['phrase'] ||
                     !hash_equals($plan['fingerprint'], (string) request('fingerprint'))) {
                     throw new RuntimeException('Preview changed or confirmation is invalid. No action performed.');
                 }
                 if ($kind === 'calendar') {
-                    [$next,$queued] = Agenda_cleanup::apply($this->provider($id),$plan);
-                    json_response(['success'=>true,'processed'=>count($plan['items']),'queued'=>$queued,'plan'=>$this->publicPlan($next)]);
+                    [$next,$queued,$silent] = Agenda_cleanup::apply($this->provider($id),$plan);
+                    unset($next['details']);
+                    json_response(['success'=>true,'processed'=>count($plan['items']),'queued'=>$queued,'silent'=>$silent,'plan'=>$this->publicPlan($next)]);
                     return;
                 }
                 $done = 0;
