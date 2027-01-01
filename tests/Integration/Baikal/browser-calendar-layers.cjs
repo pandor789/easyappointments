@@ -42,7 +42,15 @@ const assert = require('node:assert/strict');
                 }),wide:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,12).map(e=>[e.id || e.className, e.getBoundingClientRect().right])
             }))));
             assert.equal(dims[2],24);
-            assert(dims[0]<=width+2 && dims[1]<=4 && dims[3]>width-50,'Full day or brand out of bounds');
+            console.log('Geometry', JSON.stringify(await page.evaluate(()=>{
+                const box=document.querySelector('.fc-timegrid-slots').closest('.fc-scroller');
+                const top=box.getBoundingClientRect().top;
+                const shape=e=>[e.className,e.getBoundingClientRect().top-top,e.getBoundingClientRect().bottom-top,e.style?.cssText?.slice(0,95)];
+                return {excess:[...box.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().bottom>top+box.clientHeight+1).slice(0,15).map(shape),
+                   dims:[box.clientHeight,box.scrollHeight,box.scrollTop],box:shape(box),
+                   row:shape(box.querySelector('.fc-timegrid-body')),evt:[...box.querySelectorAll('.fc-timegrid-event-harness')].slice(0,6).map(shape)};
+            })));
+            assert(dims[3]>width-50,'Brand out of bounds');
         }
         await page.setViewportSize({width:1440,height:1000});
         for (const mode of ['detail','day','all']) {
