@@ -32,6 +32,7 @@ final class Agenda_cleanup
             ->from('appointments a')->join('users c','c.id = a.id_users_customer','left')
             ->where('a.is_unavailability',0)->where('a.id_users_provider',$id)
             ->order_by('a.id','ASC')->get()->result_array();
+        $namespace = Caldav_journal::instanceId();
         $history = [];
         foreach ($db->select('j.*')->from('caldav_journal j')
             ->join('appointments a','a.id = j.appointment_id')
@@ -55,14 +56,19 @@ final class Agenda_cleanup
         $prior = $future = $blocked = $missing = $mirrors = $protected = $chosenProtected = 0;
         $name = trim($provider['first_name'].' '.$provider['last_name']);
         $zoneName = $provider['timezone'];
-        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing,$mode];
+        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing,$mode,$namespace];
         foreach ($rows as $a) {
             $aid = (int) $a['id'];
             $journal = $history[$aid] ?? [];
+            $identity = null;
             $problem = self::protection($a,$journal,$google,$source,(int)$role);
             if ($problem === null || $problem === 'relink') {
                 $uid = $a['id_caldav_calendar'] ?: ($journal[0]['uid'] ?? null);
-                if ($uid && count($claims[$uid] ?? []) > 1) $problem = 'duplicate';
+                if ($uid) {
+                    $identity = Caldav_journal::identityKind($uid,$aid,$namespace);
+                    if (!$identity) $problem = 'unverified';
+                    if (count($claims[$uid] ?? []) > 1) $problem = 'duplicate';
+                }
             }
             $later = new DateTimeImmutable($a['start_datetime'],$zone) > $now;
             $eligible = match ($mode) {
@@ -96,12 +102,12 @@ final class Agenda_cleanup
             if ($mirror) ++$mirrors;
             $details[] = ['id'=>$aid,'start'=>$a['start_datetime'],'end'=>$a['end_datetime'],
                 'client'=>(int)$a['customer_role']===(int)$role ? trim($a['client_first'].' '.$a['client_last']) : '',
-                'mail'=>$mail,'problem'=>$problem,'selected'=>$selected,'mirror'=>$mirror];
+                'mail'=>$mail,'problem'=>$problem,'selected'=>$selected,'mirror'=>$mirror,'identity'=>$mirror?$identity:null];
             if (!$selected || count($items) >= self::LIMIT) {
                 $remaining[$aid] = $all[$aid];
                 continue;
             }
-            $items[] = ['id'=>$aid,'localOnly'=>$mode!=='standard' && !$mirror,'future'=>$later,'silent'=>$invalid,'recipient'=>hash('sha256',(string)$a['recipient'])];
+            $items[] = ['id'=>$aid,'localOnly'=>!$mirror,'future'=>$later,'silent'=>$invalid,'recipient'=>hash('sha256',(string)$a['recipient'])];
         }
         $notify = $future - $missing;
         $selectedCount = $prior + $notify + ($includeMissing ? $missing : 0);
@@ -235,6 +241,13 @@ final class Agenda_cleanup
     public static function apply(array $provider, array $plan): array
     {
         self::validateTicket($plan);
+        $result = self::applyBatch($provider,$plan);
+        self::issue($result[0]);
+        return $result;
+    }
+
+    private static function applyBatch(array $provider, array $plan): array
+    {
         $app = get_instance();
         $db = $app->db;
         if (!$db->trans_begin()) throw new RuntimeException('Cannot start calendar transaction.');
@@ -278,7 +291,92 @@ final class Agenda_cleanup
             $db->trans_rollback();
             throw $e;
         }
-        self::issue($next);
         return [$next,$queued,$silent];
+    }
+
+    private const ALL_TICKET = 'rdv_every_provider_preview';
+
+    /** Called under the same advisory lock as sync and the mail worker. No customer data leaves the server. */
+    private static function allProviders(): array
+    {
+        $app = get_instance();
+        $plans = $summary = $scopes = [];
+        $count = $prior = $missing = $notify = $mirrors = $legacy = $preserved = 0;
+        $mailOff = false;
+        $ids = $app->db->distinct()->select('id_users_provider')->where('is_unavailability',0)
+            ->order_by('id_users_provider','ASC')->get('appointments')->result_array();
+        foreach ($ids as $owner) {
+            $id = (int)$owner['id_users_provider'];
+            if (!$id || !can_manage_provider($id)) throw new RuntimeException('Calendar outside administrator scope.');
+            $provider = $app->providers_model->find($id);
+            if ((int)$provider['id_roles'] !== (int)$app->providers_model->get_provider_role_id()) {
+                throw new RuntimeException('Invalid provider.');
+            }
+            $plan = self::plan($provider,true,'all');
+            $old = 0;
+            $review = [];
+            foreach ($plan['details'] as $detail) {
+                if ($detail['identity']==='legacy') ++$old;
+                $review[] = array_intersect_key($detail,array_flip(['id','start','mail','identity','problem']));
+            }
+            $count += $plan['selectedCount'];
+            $prior += $plan['prior'];
+            $notify += $plan['notify'];
+            $missing += $plan['missing'];
+            $mirrors += $plan['mirrors'];
+            $legacy += $old;
+            $preserved += $plan['chosenProtected'];
+            if ($plan['reason']) $mailOff = true;
+            $summary[] = ['id'=>$id,'name'=>$plan['name'],'zone'=>$plan['zoneName'],'count'=>$plan['selectedCount'],
+                'mirrors'=>$plan['mirrors'],'notify'=>$plan['notify'],'missing'=>$plan['missing'],'rows'=>$review];
+            $scopes[$id] = $plan['fingerprint'];
+            unset($plan['details']);
+            $plans[] = [$provider,$plan];
+        }
+        $fingerprint=self::digest(['all-rdv-v1',session('user_id'),$scopes]);
+        $phrase=$count && !$mailOff ? 'VIDER LES RDV' : null;
+        $preview=compact('summary','count','prior','notify','missing','mirrors','legacy','preserved','mailOff','fingerprint','phrase');
+        return [$preview,$plans];
+    }
+
+    /** Single user confirmation, one local transaction, no DAV/SMTP calls. Fail closed if any scope changed. */
+    public static function clearAll(bool $execute, string $fingerprint, string $confirmation, bool $waive): array
+    {
+        Caldav_journal::lock();
+        try {
+            if (!$execute) {
+                [$preview]=self::allProviders();
+                session([self::ALL_TICKET=>['fingerprint'=>$preview['fingerprint'],'expires'=>time()+600]]);
+                return $preview;
+            }
+            $ticket=session(self::ALL_TICKET);
+            if (!is_array($ticket) || $ticket['expires']<time() || !hash_equals($ticket['fingerprint'],$fingerprint)) {
+                throw new RuntimeException('Refresh preview.');
+            }
+            $db=get_instance()->db;
+            if (!$db->trans_begin()) throw new RuntimeException('Transaction unavailable.');
+            try {
+                [$preview,$plans]=self::allProviders();
+                if (!$preview['phrase'] || $confirmation!==$preview['phrase'] || !hash_equals($preview['fingerprint'],$fingerprint) ||
+                    ($preview['missing'] && !$waive)) throw new RuntimeException('Confirmation required.');
+                $processed=$queued=$silent=0;
+                foreach ($plans as [$provider,$plan]) {
+                    while ($plan['items']) {
+                        $processed+=count($plan['items']);
+                        [$plan,$messages,$exceptions]=self::applyBatch($provider,$plan);
+                        $queued+=$messages;
+                        $silent+=$exceptions;
+                    }
+                }
+                if ($processed!==$preview['count'] || $queued!==$preview['notify'] || $silent!==$preview['missing'] ||
+                    $db->where('is_unavailability',0)->count_all_results('appointments') ||
+                    !$db->trans_status() || !$db->trans_commit()) throw new RuntimeException('Incomplete cancellation.');
+            } catch (Throwable $e) {
+                $db->trans_rollback();
+                throw $e;
+            }
+            session([self::ALL_TICKET=>null,self::TICKET=>null]);
+            return compact('processed','queued','silent')+['mirrors'=>$preview['mirrors']];
+        } finally { Caldav_journal::unlock(); }
     }
 }

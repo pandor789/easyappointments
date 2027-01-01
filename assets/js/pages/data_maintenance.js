@@ -86,3 +86,103 @@ document.addEventListener('DOMContentLoaded', () => {
     execute.onclick = () => request(true);
     window.addEventListener('pageshow', event => { if (event.persisted) invalidate(); });
 });
+
+// Global booking cancellation is independent from customer record erasure.
+document.addEventListener('DOMContentLoaded', () => {
+    if (!document.getElementById('ea-reset')) return;
+    const get = key => document.getElementById('reset-'+key);
+    const t = (fr,en) => document.getElementById('data-maintenance').dataset.fr==='1' ? fr : en;
+    const code=get('code'), waive=get('waive'), submit=get('submit'), details=get('details');
+    let plan=null, busy=false;
+    const show = value => {get('status').textContent=value;};
+    const check = () => {
+        submit.disabled=busy || !plan?.phrase || code.value!==plan.phrase || (plan.missing>0 && !waive.checked);
+        get('preview').disabled=get('close').disabled=code.disabled=waive.disabled=busy;
+    };
+    const reset = () => {
+        plan=null; code.value=''; waive.checked=false;
+        get('panel').hidden=get('consent').hidden=true;
+        details.replaceChildren(); check();
+    };
+    const node = (name,text,cls='') => {
+        const element=document.createElement(name);
+        element.textContent=text; element.className=cls;
+        return element;
+    };
+    function render(data) {
+        plan=data;
+        if (!plan.count) {
+            show(t('Aucun rendez-vous EA à supprimer. Aucun calendrier externe ne sera modifié par cette commande.',
+                'No EA bookings to remove. This action will not change any external calendar.'));
+            return;
+        }
+        show(t('Aperçu de tous les prestataires. Aucun changement effectué.','All providers preview. No changes made.'));
+        get('panel').hidden=false;
+        get('total').textContent=plan.count;
+        get('notices').textContent=plan.notify;
+        get('mirrors').textContent=plan.mirrors;
+        get('impact').textContent=t('Déjà commencés, sans notification','Already started, no mail')+' · '+plan.prior+
+            '  /  '+t('Anciennes copies vérifiées incluses','Verified legacy copies included')+' · '+plan.legacy+
+            '  /  '+t('Protégés, suppression locale uniquement','Protected, local removal only')+' · '+plan.preserved;
+        for (const p of plan.summary) {
+            const group=node('details','','border rounded p-2 mb-2');
+            group.append(node('summary',p.name+' · '+p.zone+' · '+p.count+t(' rendez-vous',' bookings'),'text-break fw-semibold'));
+            const list=node('ul','','my-2 ps-4');
+            list.style.maxHeight='17rem'; list.style.overflowY='auto'; list.tabIndex=0;
+            const mail={past:t('déjà commencé','started'),notify:t('notification','notify'),disabled:t('envoi désactivé','mail disabled'),
+                absent:t('e-mail absent','no email'),invalid:t('e-mail invalide','invalid email')};
+            for (const row of p.rows) {
+                const effect = row.identity==='instance'?t('copie Baïkal de cette installation à retirer','remove this installation’s mirror'):
+                    row.identity==='legacy'?t('ancienne copie vérifiée à retirer','remove verified older copy'):
+                    row.problem?t('protégé, retrait local uniquement','protected, local removal only'):t('local uniquement','local only');
+                const [y,m,d]=row.start.slice(0,10).split('-');
+                list.append(node('li','#'+row.id+' · '+[d,m,y].join('/')+' '+row.start.slice(11,16)+' · '+effect+' · '+mail[row.mail],'py-1 text-break'));
+            }
+            group.append(list); details.append(group);
+        }
+        if (plan.mailOff) {
+            show(t('Activez les e-mails clients dans les paramètres de réservation puis actualisez cet aperçu.',
+                'Enable customer notifications in Booking settings and refresh this preview.'));
+            return;
+        }
+        get('consent').hidden=false;
+        get('exception').hidden=!plan.missing;
+        get('missing').textContent=t('J’accepte d’annuler sans envoi les rendez-vous futurs sans e-mail valide',
+            'I agree to cancel future bookings without a valid recipient without sending email')+' ('+plan.missing+').';
+        get('phrase').textContent=plan.phrase;
+    }
+    async function request(apply) {
+        if (busy || (apply && submit.disabled)) return;
+        const body={csrf_token:vars('csrf_token'),action:apply?'execute':'preview'};
+        if (apply) Object.assign(body,{confirmation:code.value,fingerprint:plan.fingerprint,ack_missing:waive.checked?'1':'0'});
+        busy=true; reset();
+        show(apply?t('Annulation en cours…','Cancelling…'):t('Vérification…','Checking…'));
+        try {
+            const response=await fetch(App.Utils.Url.siteUrl('data_maintenance/clear_reservations'),{
+                method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin',cache:'no-store',
+                redirect:'error',body:new URLSearchParams(body),
+            });
+            if (!response.ok) throw Error();
+            const data=await response.json();
+            if (!data.success || !data.result) throw Error();
+            const r=data.result;
+            if (!apply) render(r);
+            else {
+                show(t('Réservations annulées','Bookings cancelled')+' · '+r.processed+'  /  '+t('Notifications en file','Notifications queued')+' · '+r.queued+
+                    '  /  '+t('Sans e-mail par dérogation','Mail waived')+' · '+r.silent+'  /  '+t('Retraits Baïkal à vérifier','Baikal removals to verify')+' · '+r.mirrors);
+                document.querySelectorAll('#provider-directory a[data-provider] .text-primary').forEach(el=>{
+                    el.textContent=t('0 rendez-vous · Voir la liste →','0 bookings · View list →');
+                });
+                document.getElementById('maintenance-plan').hidden=true;
+            }
+        } catch {
+            reset(); show(t('Résultat non confirmé. Vérifiez les listes et relancez l’aperçu avant toute autre action.',
+                'Result unconfirmed. Check the lists and refresh the preview before any further action.'));
+        } finally {busy=false;check();get('status').focus();}
+    }
+    code.oninput=waive.onchange=check;
+    submit.onclick=()=>request(true);
+    get('preview').onclick=()=>request(false);
+    get('close').onclick=()=>{reset();show('');get('preview').focus();};
+    window.addEventListener('pageshow', event=>{if(event.persisted){reset();show('');}});
+});

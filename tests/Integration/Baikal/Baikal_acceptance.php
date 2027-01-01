@@ -739,6 +739,14 @@ class Baikal_acceptance extends EA_Controller
         $href = rawurlencode($uid) . '.ics';
         $record = $this->remote->get($href);
         $event = Reader::read((string) $record->getBody())->VEVENT;
+        $instance=Caldav_journal::instanceId();
+        $this->verify(preg_match('/^ea2-[0-9a-f]{24}-[0-9a-f]{32}$/D',$uid)===1 &&
+            (string)$event->{'X-EA-INSTANCE'}===$instance && (string)$event->{'X-EA-ORIGIN'}==='EasyAppointments' &&
+            Caldav_journal::identityKind($uid,$id,$instance)==='instance' &&
+            Caldav_journal::identityKind($uid,$id,str_repeat('0',24))===null &&
+            $uid===Caldav_journal::eventUid($id) && $uid!==Caldav_journal::eventUid($id+1),
+            'Missing or unstable instance-specific event UID.');
+        $this->passed('Per-installation UID and DAV calendar metadata round trip, separate namespace rejected');
         $this->verify((string) $event->UID === $uid && $event->DTSTART->getDateTime()->format('U') ===
             (new DateTimeImmutable($appointment['start_datetime'], $this->today->getTimezone()))->format('U'),
             'Remote UID or start time is wrong.');
@@ -1722,6 +1730,76 @@ class Baikal_acceptance extends EA_Controller
             count(array_filter($inbox(),fn($msg)=>in_array('spare@example.org',array_column($msg['To'],'Address'),true)))===1,
             'Verified removal, cancellation mail or external busy projection failed.');
         $this->passed('All mode: empty local booking list, verified mirror removed, past protected booking silent, unrelated external calendar event still busy');
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $reset='data_maintenance/clear_reservations';
+        $global=fn()=>$post($reset,['action'=>'preview'])['result'];
+        $this->verify($global()['count']===0 && ($this->webGet)($reset)->getStatusCode()===405,
+            'No-op preview or method guard failed.');
+        $this->db->insert('users',array_replace($other,['first_name'=>'Second','email'=>'second-provider@example.org']));
+        $peer=(int)$this->db->insert_id();
+        $this->db->insert('user_settings',['id_users'=>$peer,'username'=>'second_provider_ci']);
+        $noMail=$newLocal('7','');
+        $this->db->update('appointments',['id_users_provider'=>$peer],['id'=>$noMail]);
+        $oldBooking=$newLocal('8','older-copy@example.org');
+        $cid=(int)$this->appointments_model->find($oldBooking)['id_users_customer'];
+        $newBooking=$this->appointments_model->save(['id_users_provider'=>$pid,
+            'id_users_customer'=>$cid,'id_services'=>$service['id'],
+            'start_datetime'=>$this->day(35,'09:00:00'),'end_datetime'=>$this->day(35,'09:30:00')]);
+        $this->sync();
+        $newUid=$this->appointments_model->find($newBooking)['id_caldav_calendar'];
+        $oldUid='ea-'.md5((string)$oldBooking);
+        $this->put($oldUid.'.ics',$this->calendar($oldUid,$this->day(34,'11:00:00'),$this->day(34,'11:30:00')));
+        $this->db->update('appointments',['start_datetime'=>$this->day(34,'11:00:00'),
+            'end_datetime'=>$this->day(34,'11:30:00'),'owavi_local_restore'=>0,'id_caldav_calendar'=>$oldUid],['id'=>$oldBooking]);
+        Caldav_journal::ack($this->provider,$this->db->get_where('appointments',['id'=>$oldBooking])->row_array(),
+            $this->remote->get($oldUid.'.ics')->getHeaderLine('ETag'),'owned');
+        $blocked=$this->unavailabilities_model->save(['id_users_provider'=>$pid,
+            'start_datetime'=>$this->day(34,'14:00:00'),'end_datetime'=>$this->day(34,'15:00:00'),'notes'=>'Internal block']);
+        $forged='ea2-'.Caldav_journal::instanceId().'-'.str_repeat('f',32);
+        $this->put($forged.'.ics',$this->calendar($forged,$this->day(34,'17:00:00'),$this->day(34,'17:30:00')));
+        $beforeTag=$this->remote->get($forged.'.ics')->getHeaderLine('ETag');
+        for ($i=0;$i<101;++$i) {
+            $this->db->insert('appointments',array_replace($fixture,['id_users_customer'=>$cid,'hash'=>sprintf('old%09d',$i)]));
+        }
+        $usersBefore=$this->db->order_by('id')->get('users')->result_array();
+        $providersBefore=$this->db->order_by('id_users')->get('user_settings')->result_array();
+        $scope=$global();
+        $this->verify($scope['legacy']===1 && $scope['mirrors']===2 && $scope['count']===104 &&
+            $scope['notify']===2 && $scope['missing']===1 && count($scope['summary'])===2 &&
+            !str_contains(json_encode($scope),'@') && !str_contains(json_encode($scope),$oldUid),
+            'Wrong global scope or privacy: '.json_encode(array_diff_key($scope,['summary'=>1])));
+        $payload=['action'=>'execute','confirmation'=>$scope['phrase'],'fingerprint'=>$scope['fingerprint'],'ack_missing'=>'1'];
+        foreach ([['ack_missing'=>'0'],['confirmation'=>'VIDER 2'],['provider_id'=>$peer]] as $change) {
+            $this->verify(($this->guardedPost)($reset,array_replace($payload,$change))->getStatusCode()>=400,
+                'Global confirmation or scope could be bypassed.');
+        }
+        $this->db->update('appointments',['notes'=>'changed on second provider'],['id'=>$noMail]);
+        $this->verify(($this->guardedPost)($reset,$payload)->getStatusCode()===409 &&
+            count($this->appointments_model->get())===104,'Changed second provider allowed global removal.');
+        $payload['fingerprint']=$global()['fingerprint'];
+        $done=$post($reset,$payload)['result'];
+        $this->verify($done['processed']===104 && $done['queued']===2 && $done['silent']===1 && $done['mirrors']===2 &&
+            !$this->appointments_model->get() && $this->unavailabilities_model->find($blocked) &&
+            $usersBefore===$this->db->order_by('id')->get('users')->result_array() &&
+            $providersBefore===$this->db->order_by('id_users')->get('user_settings')->result_array() &&
+            ($this->guardedPost)($reset,$payload)->getStatusCode()===409,'Global removal changed users/settings or was replayed.');
+        $this->sync();
+        $this->verify(!$this->caldav_sync->get_event_revision($this->provider,$newUid) &&
+            !$this->caldav_sync->get_event_revision($this->provider,$oldUid) &&
+            $this->remote->get($forged.'.ics')->getHeaderLine('ETag')===$beforeTag &&
+            $this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag')===$etag &&
+            count($this->busy($forged))===1 && $global()['count']===0,'External resource damaged or verified mirror left behind.');
+        Appointment_notification_outbox::process($t+4300);
+        Appointment_notification_outbox::process($t+4331);
+        $this->verify($job($oldBooking)['state']==='sent' && $job($newBooking)['state']==='sent' &&
+            !$job($noMail) && count(array_filter($inbox(),fn($msg)=>in_array('older-copy@example.org',array_column($msg['To'],'Address'),true)))===2,
+            'Unexpected messages during all-provider cancellation.');
+        $this->passed('Global clear: 104 bookings on 2 providers, new and verified legacy copies removed, forged UID preserved, settings, customers, internal block intact');
+        $this->remove($forged.'.ics');
+        $this->unavailabilities_model->delete($blocked);
+        $this->db->delete('user_settings',['id_users'=>$peer]);
+        $this->db->delete('users',['id'=>$peer]);
         $this->remove('untrusted-fixture.ics'); // disposable fixture teardown after preservation assertions
         $this->sync();
     }

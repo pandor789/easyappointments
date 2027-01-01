@@ -9,6 +9,40 @@ $list_url = site_url('calendar?view=list');
     <div class="row"><div class="col-sm-3"><?php component('settings_nav'); ?></div><div class="col-sm-9">
     <h3 class="mb-3"><?= $t('Gestion des données','Data maintenance') ?></h3>
     <?php if (can('view', PRIV_APPOINTMENTS)): ?>
+    <section class="card p-3 p-md-4 mb-4" id="ea-reset" aria-labelledby="ea-reset-title">
+        <h4 id="ea-reset-title"><?= $t('Vider les rendez-vous Easy!Appointments','Clear Easy!Appointments bookings') ?></h4>
+        <p><?= $t('Tous les prestataires, toutes les dates. Les clients, les réglages, les indisponibilités et les événements personnels restent en place.',
+            'All providers and dates. Customer records, settings, blocked time and personal events are kept.') ?></p>
+        <div class="d-flex align-items-center gap-3 flex-wrap">
+            <button type="button" class="btn btn-outline-danger" id="reset-preview"><?= $t('Voir ce qui sera supprimé','Preview removals') ?></button>
+            <a href="#customer-archive"><?= $t('Exporter une sauvegarde','Export a backup') ?></a>
+        </div>
+        <p tabindex="-1" id="reset-status" role="status" class="mt-3 mb-0"></p>
+        <div id="reset-panel" hidden>
+            <div class="row g-2 my-2 text-center">
+            <?php foreach (['total'=>$t('Rendez-vous','Bookings'),'notices'=>$t('Clients à notifier','Client notices'),
+                'mirrors'=>$t('Copies Baïkal à retirer','Mirrors to remove')] as $key=>$label): ?>
+                <div class="col-12 col-sm-4"><div class="p-3 rounded bg-light h-100">
+                    <strong class="d-block fs-4" id="reset-<?= $key ?>"></strong><?= $label ?>
+                </div></div>
+            <?php endforeach; ?>
+            </div>
+            <p id="reset-impact"></p>
+            <div id="reset-details" class="mb-3"></div>
+            <div id="reset-consent" hidden>
+                <label id="reset-exception" class="mb-3" hidden>
+                    <input type="checkbox" class="form-check-input me-2" id="reset-waive"><span id="reset-missing"></span>
+                </label>
+                <p class="mb-2"><strong><?= $t('Suppression irréversible.','Permanent removal.') ?></strong>
+                <?= $t('Les copies Baïkal vérifiées, même anciennes, seront retirées lors de la synchronisation si elles sont inchangées. Les autres peuvent rester visibles comme créneaux occupés.',
+                    'Verified Baikal copies, including older ones, will be removed on sync if unchanged. Other events may remain visible as busy time.') ?></p>
+                <label for="reset-code"><?= $t('Pour confirmer, saisissez','To confirm, type') ?> <strong id="reset-phrase"></strong></label>
+                <input type="text" autocomplete="off" spellcheck="false" id="reset-code" class="form-control mt-2 mb-3">
+                <button id="reset-submit" type="button" disabled class="btn btn-danger me-2 mb-2"><?= $t('Vider tous les agendas EA','Clear all EA bookings') ?></button>
+            </div>
+            <button id="reset-close" type="button" class="btn btn-outline-secondary"><?= $t('Fermer','Close') ?></button>
+        </div>
+    </section>
     <section class="card p-3 p-md-4 mb-4" id="provider-directory" aria-labelledby="directory-title">
         <h4 id="directory-title"><?= $t('Rendez-vous par prestataire','Appointments by provider') ?></h4>
         <p><?= $t('Ouvrez une liste pour consulter ou modifier les rendez-vous. La zone « Vider l’agenda » permet de prévisualiser les annulations sans effacer les fiches clients.',

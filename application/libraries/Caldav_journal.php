@@ -110,9 +110,48 @@ class Caldav_journal
         }
     }
 
+    /** Public random installation namespace, persisted in the LAB database and restored with it. */
+    public static function instanceId(bool $initialize = false): string
+    {
+        $key = 'rdv_calendar_instance_v2';
+        $value = (string)setting($key,'');
+        if ($value === '' && $initialize) {
+            self::lock();
+            try {
+                $value = (string)setting($key,'');
+                if ($value === '') {
+                    $value = bin2hex(random_bytes(12));
+                    setting([$key=>$value]);
+                    if (setting($key) !== $value) throw new RuntimeException('Calendar identity unavailable.');
+                }
+            } finally { self::unlock(); }
+        }
+        if ($value !== '' && !preg_match('/^[a-f0-9]{24}$/D',$value)) {
+            throw new RuntimeException('Invalid calendar identity.');
+        }
+        return $value;
+    }
+
+    /** Never embed contact details, service, date of the meeting or a booking management token. */
+    public static function eventUid(int $id): string
+    {
+        $ns = self::instanceId(true);
+        $local = self::local($id);
+        $suffix = substr(hash('sha256',implode('|',[$ns,$id,$local['create_datetime'] ?? ''])),0,32);
+        return 'ea2-'.$ns.'-'.$suffix;
+    }
+
+    /** An ID identifies a candidate only. Ownership, source, type and revision are verified separately. */
+    public static function identityKind(string $uid, int $id, string $ns): ?string
+    {
+        if ($ns !== '' && preg_match('/^ea2-'.preg_quote($ns,'/').'-[a-f0-9]{32}$/D',$uid)) return 'instance';
+        if ($uid === 'ea-'.md5((string)$id)) return 'legacy';
+        return null;
+    }
+
     private static function uid(array $row): string
     {
-        return $row['id_caldav_calendar'] ?: 'ea-' . md5((string) $row['id']);
+        return $row['id_caldav_calendar'] ?: self::eventUid((int)$row['id']);
     }
 
     private static function enqueue(array $local, array $settings, string $action, bool $explicit = false): void
@@ -692,7 +731,7 @@ class Caldav_journal
                     throw new RuntimeException('Missing local record without a deletion intent.');
                 }
                 if ($local && !$remote) {
-                    if ($state['uid'] !== 'ea-' . md5((string) $id)) {
+                    if (!self::identityKind($state['uid'],$id,self::instanceId())) {
                         throw new RuntimeException('Cannot recreate a missing external UID automatically.');
                     }
                     self::db()->update('appointments', ['id_caldav_calendar' => null], ['id' => $id]);
@@ -889,6 +928,16 @@ class Caldav_journal
             return; // Final transport boundary: no remote request for this record.
         }
         self::assertOwned($provider, $row['uid'], (int) $row['appointment_id']);
+        if ($row['action']==='bulk_delete') {
+            $id=(int)$row['appointment_id'];
+            if ($local || !self::identityKind($row['uid'],$id,self::instanceId()) ||
+                self::db()->where('source_key',$row['source_key'])->where('uid',$row['uid'])
+                    ->where('appointment_id !=',$id)->count_all_results('caldav_journal') ||
+                self::db()->where('id_users_provider',$provider['id'])->where('id_caldav_calendar',$row['uid'])
+                    ->count_all_results('appointments')) {
+                throw new Caldav_revision_conflict('Bulk mirror ownership is ambiguous.');
+            }
+        }
         $remote = $CI->caldav_sync->get_event_revision($provider, $row['uid']);
 
         if (in_array($row['action'],['delete','bulk_delete'],true)) {
@@ -900,7 +949,9 @@ class Caldav_journal
                 throw new Caldav_revision_conflict('Cannot delete an unverified remote revision.');
             }
             // A whole-agenda preview never authorizes removing a newer revision.
-            if ($row['action'] === 'bulk_delete' && $remote['etag'] !== $row['remote_etag']) {
+            if ($row['action'] === 'bulk_delete' && ($remote['etag'] !== $row['remote_etag'] ||
+                $remote['recurring'] || $remote['event']['id'] !== $row['uid'] ||
+                ($remote['instance'] !== '' && $remote['instance'] !== self::instanceId()))) {
                 throw new Caldav_revision_conflict('Baikal copy changed after preview.');
             }
             // Customer/admin explicitly cancelled an owned mirror. No external event is modified.

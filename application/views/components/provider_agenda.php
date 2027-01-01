@@ -37,6 +37,8 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
             <p><?= $t('Ce bouton ouvre un aperçu pour toutes les pages. Les filtres ne limitent pas la suppression. Les fiches clients, indisponibilités et événements externes sont conservés.',
                 'Preview all pages, including filtered appointments. Customer records, blocked times and external events are preserved.') ?></p>
             <a href="<?= e(site_url('data_maintenance')) ?>#customer-archive"><?= $t('Exporter une sauvegarde','Export a backup') ?></a>
+            <span aria-hidden="true"> · </span>
+            <a href="<?= e(site_url('data_maintenance')) ?>#ea-reset"><?= $t('Vider tous les agendas EA','Clear all EA bookings') ?></a>
         </div>
         <button id="rdv-clear" type="button" class="btn btn-danger btn-lg" disabled><i class="fas fa-trash-can me-2" aria-hidden="true"></i><?= $t('Vider l’agenda','Clear calendar') ?></button>
     </aside>

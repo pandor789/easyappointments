@@ -102,13 +102,15 @@ class Caldav_sync
             throw new RuntimeException('Only customer appointments may be exported to CalDAV.');
         }
         try {
-            $ics_file = $this->get_appointment_ics_file($appointment, $service, $provider, $customer);
-
-            $client = $this->get_http_client_for_provider($provider);
-
-            $caldav_event_id =
-                $appointment['id_caldav_calendar'] ?: $this->CI->ics_file->generate_uid($appointment['id']);
+            // Reuse the journal UID even on a retry before the local mapping was acknowledged.
+            $entry = Caldav_journal::row($provider, (int)$appointment['id']);
+            $caldav_event_id = $appointment['id_caldav_calendar'] ?: ($entry['uid'] ?? '');
+            if (!$caldav_event_id) throw new RuntimeException('No durable mirror identity.');
             Caldav_journal::assertOwned($provider, $caldav_event_id, (int) $appointment['id']);
+            $copy = $appointment;
+            $copy['id_caldav_calendar'] = $caldav_event_id;
+            $ics_file = $this->get_appointment_ics_file($copy,$service,$provider,$customer);
+            $client = $this->get_http_client_for_provider($provider);
 
             $this->put_event(
                 $client,
@@ -231,6 +233,7 @@ class Caldav_sync
         }
         return [
             'etag' => $resource['etag'],
+            'instance' => (string)($resource['event']->{'X-EA-INSTANCE'} ?? ''),
             'recurring' => $resource['recurring'],
             'event' => $this->convert_caldav_event_to_array_event($resource['event'], new DateTimeZone($provider['timezone'])),
         ];
@@ -1220,6 +1223,11 @@ class Caldav_sync
         $calendar = Reader::read($ics_file);
         unset($calendar->METHOD);
         $event = $calendar->VEVENT;
+        $instance = Caldav_journal::instanceId();
+        if (Caldav_journal::identityKind((string)$event->UID,(int)$appointment['id'],$instance)==='instance') {
+            $event->add('X-EA-INSTANCE',$instance);
+            $event->add('X-EA-ORIGIN','EasyAppointments');
+        }
         require_once APPPATH . 'libraries/Calendar_identity.php';
         $event->SUMMARY = Calendar_identity::appointmentTitle(Calendar_identity::preferences($provider), $service, $customer);
         unset($event->ATTENDEE, $event->ORGANIZER, $event->VALARM);

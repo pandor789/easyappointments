@@ -273,7 +273,8 @@ document.addEventListener('DOMContentLoaded', () => {
             let detail = r.problem ? problems[r.problem] : mail[r.mail];
             if (r.problem && r.mail!=='protected') detail += ' · '+mail[r.mail];
             if (lacks(r) && r.selected) detail += t(' · aucun envoi',' · no email');
-            if (r.mirror) detail += t(' · copie Baïkal à retirer',' · remove Baikal copy');
+            if (r.mirror) detail += r.identity==='legacy' ? t(' · ancienne copie Baïkal vérifiée à retirer',' · remove verified legacy mirror') :
+                t(' · copie Baïkal de cette installation à retirer',' · remove this installation’s mirror');
             line.append(node('small','',choice+' · '+detail));
             if (plan.mode==='standard' && r.problem==='relink' && root.dataset.edit==='1') {
                 const b=node('button','btn btn-sm btn-outline-primary',t('Régulariser','Repair'));

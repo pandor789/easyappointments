@@ -268,7 +268,8 @@ class Ics_file
 
     public function generate_uid(int $db_record_id): string
     {
-        return 'ea-' . md5($db_record_id);
+        require_once APPPATH . 'libraries/Caldav_journal.php';
+        return Caldav_journal::eventUid($db_record_id);
     }
 
     /**

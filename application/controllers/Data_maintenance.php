@@ -107,6 +107,24 @@ final class Data_maintenance extends EA_Controller
         return $plan;
     }
 
+    /** Global scope cannot be selected by posting a provider ID of zero to a provider action. */
+    public function clear_reservations(): void
+    {
+        $this->output->set_header('Cache-Control: no-store, private');
+        if ($this->input->method()!=='post') { json_response(['success'=>false],405); return; }
+        if (cannot('view', PRIV_APPOINTMENTS)) { json_response(['success'=>false],403); return; }
+        $action=$this->input->post('action');
+        if (!in_array($action,['preview','execute'],true) || $this->input->post('provider_id')!==null) {
+            json_response(['success'=>false],400);
+            return;
+        }
+        try {
+            $result=Agenda_cleanup::clearAll($action==='execute',(string)$this->input->post('fingerprint'),
+                (string)$this->input->post('confirmation'),$this->input->post('ack_missing')==='1');
+            json_response(['success'=>true,'result'=>$result]);
+        } catch (Throwable $e) { json_response(['success'=>false],409); }
+    }
+
     public function preview(): void
     {
         try {
