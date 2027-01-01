@@ -862,6 +862,8 @@ class Calendar extends EA_Controller
             $start_date = request('start_date');
             $end_date = request('end_date');
             $response['blocked_periods'] = $this->blocked_periods_model->get_for_period($start_date, $end_date);
+            $response['unavailabilities'] = Calendar_privacy::maskRows($response['unavailabilities']);
+            $this->output->set_header('Cache-Control: no-store');
 
             json_response($response);
         } catch (Throwable $e) {

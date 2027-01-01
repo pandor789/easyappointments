@@ -732,9 +732,8 @@ class Caldav_journal
             $local['end_datetime'] = $event['end_datetime'];
             $local['id_caldav_calendar'] = $state['uid'];
             if ($local['is_unavailability']) {
-                $local['notes'] = str_starts_with($state['uid'], 'ea-') ? $event['description'] :
-                    trim($event['summary'] . ' ' . $event['description']);
-                $local['location'] = $event['location'];
+                $local['notes'] = '';
+                $local['location'] = '';
             }
             self::atomicRemote(function () use ($model, $local, $provider, $remote) {
                 $model->save($local);

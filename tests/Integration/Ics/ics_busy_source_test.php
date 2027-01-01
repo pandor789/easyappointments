@@ -111,4 +111,20 @@ foreach ([
 ] as $i => $url) {
     rejected(fn() => Ics_busy_source::validateUrl($url), 'Invalid URL case ' . ($i + 1));
 }
+// Outlook publishes UTC or local time with Windows/canonical TZID.
+foreach ([['20270105', '13'], ['20270705', '12']] as [$ymd, $utcHour]) {
+    $day = DateTimeImmutable::createFromFormat('!Ymd', $ymd, $z);
+    $expected = $day->format('Y-m-d') . 'T' . $utcHour . ':00:00Z';
+    foreach ([
+        'UTC' => ['DTSTART:' . $ymd . 'T' . $utcHour . '0000Z', 'DURATION:PT1H'],
+        'IANA' => ['DTSTART;TZID=Europe/Paris:' . $ymd . 'T140000', 'DURATION:PT1H'],
+        'Windows Outlook' => ['DTSTART;TZID=Romance Standard Time:' . $ymd . 'T140000', 'DURATION:PT1H'],
+        'floating' => ['DTSTART:' . $ymd . 'T140000', 'DURATION:PT1H'],
+    ] as $form => $fields) {
+        $busy = Ics_busy_source::parse(calendar([event('office', $fields)]), $day, $day->modify('+1 day'), $z);
+        $local = (new DateTimeImmutable($busy[0]['start_utc']))->setTimezone($z)->format('H:i');
+        check(count($busy) === 1 && $busy[0]['start_utc'] === $expected && $local === '14:00',
+            "Outlook $form $ymd: 14:00 Paris -> correct UTC -> 14:00 Paris");
+    }
+}
 echo "ICS FIXTURES PASSED\n";

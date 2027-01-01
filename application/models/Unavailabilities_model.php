@@ -17,6 +17,7 @@
  * @package Models
  */
 require_once APPPATH . 'libraries/Caldav_journal.php';
+require_once APPPATH . 'libraries/Calendar_privacy.php';
 
 class Unavailabilities_model extends EA_Model
 {
@@ -331,17 +332,29 @@ class Unavailabilities_model extends EA_Model
      */
     public function search(string $keyword, ?int $limit = null, ?int $offset = null, ?string $order_by = null): array
     {
+        if (!preg_match('/^(?:appointments\.)?(id|start_datetime|end_datetime|update_datetime|book_datetime)(?:\s+(ASC|DESC))?$/i', (string) $order_by, $sort)) {
+            $sort = ['', 'update_datetime', 'DESC'];
+        }
+        $order_by = 'appointments.' . strtolower($sort[1]) . ' ' . (strtoupper($sort[2] ?? 'DESC'));
         $unavailabilities = $this->db
-            ->select()
+            ->select('appointments.*')
             ->from('appointments')
             ->join('users AS providers', 'providers.id = appointments.id_users_provider', 'inner')
             ->where('is_unavailability', true)
             ->group_start()
             ->like('appointments.start_datetime', $keyword)
             ->or_like('appointments.end_datetime', $keyword)
-            ->or_like('appointments.location', $keyword)
-            ->or_like('appointments.hash', $keyword)
-            ->or_like('appointments.notes', $keyword)
+            ->or_group_start()
+                ->where("(" . $this->db->dbprefix('appointments') . ".id_caldav_calendar IS NULL OR " . $this->db->dbprefix('appointments') . ".id_caldav_calendar = '')", null, false)
+                ->where("(" . $this->db->dbprefix('appointments') . ".id_google_calendar IS NULL OR " . $this->db->dbprefix('appointments') . ".id_google_calendar = '')", null, false)
+                ->where("NOT EXISTS (SELECT 1 FROM " . $this->db->dbprefix('caldav_journal') .
+                    " cj WHERE cj.appointment_id = " . $this->db->dbprefix('appointments') . ".id AND (cj.record_kind IS NULL OR cj.record_kind <> 'internal'))", null, false)
+                ->group_start()
+                    ->like('appointments.location', $keyword)
+                    ->or_like('appointments.hash', $keyword)
+                    ->or_like('appointments.notes', $keyword)
+                ->group_end()
+            ->group_end()
             ->or_like('providers.first_name', $keyword)
             ->or_like('providers.last_name', $keyword)
             ->or_like('providers.email', $keyword)
@@ -374,7 +387,7 @@ class Unavailabilities_model extends EA_Model
         }
 
         $unavailabilities = $this->db
-            ->select('appointments.id, appointments.start_datetime, appointments.notes')
+            ->select('appointments.*')
             ->from('appointments')
             ->where('is_unavailability', true)
             ->order_by('start_datetime', 'DESC')
@@ -384,6 +397,7 @@ class Unavailabilities_model extends EA_Model
         $options = [];
 
         foreach ($unavailabilities as $unavailability) {
+            $unavailability = Calendar_privacy::mask($unavailability);
             $label = $unavailability['start_datetime'];
             if (!empty($unavailability['notes'])) {
                 $label .= ' - ' . substr($unavailability['notes'], 0, 30);
@@ -432,6 +446,7 @@ class Unavailabilities_model extends EA_Model
      */
     public function api_encode(array &$unavailability): void
     {
+        $unavailability = Calendar_privacy::mask($unavailability);
         $encoded_resource = [
             'id' => array_key_exists('id', $unavailability) ? (int) $unavailability['id'] : null,
             'book' => $unavailability['book_datetime'],
@@ -448,6 +463,10 @@ class Unavailabilities_model extends EA_Model
                 $unavailability['id_caldav_calendar'] !== null ? $unavailability['id_caldav_calendar'] : null,
         ];
 
+        if (!empty($unavailability['read_only'])) {
+            $encoded_resource['readOnly'] = true;
+            $encoded_resource['calendarSource'] = $unavailability['calendar_source'];
+        }
         $unavailability = $encoded_resource;
     }
 

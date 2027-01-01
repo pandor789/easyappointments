@@ -367,10 +367,8 @@ class Caldav extends EA_Controller
 
                 // Both values are already expressed in the provider time zone. Avoid converting
                 // them through the server time zone and losing offsets around daylight saving time.
-                $calendar_notes = $caldav_event['description'];
-                if (!str_starts_with((string) $local_event['id_caldav_calendar'], 'ea-')) {
-                    $calendar_notes = trim($caldav_event['summary'] . ' ' . $calendar_notes);
-                }
+                // Imported calendar contents are private: keep only the busy interval.
+                $calendar_notes = '';
 
                 $time_changed =
                     $local_event['start_datetime'] !== $caldav_event['start_datetime'] ||
@@ -402,13 +400,13 @@ class Caldav extends EA_Controller
                     continue;
                 }
 
-                if ($time_changed || ($local_event['is_unavailability'] && $local_event['notes'] !== $calendar_notes)) {
+                if ($time_changed || ($local_event['is_unavailability'] && (!empty($local_event['notes']) || !empty($local_event['location'])))) {
                     $local_event['start_datetime'] = $caldav_event['start_datetime'];
                     $local_event['end_datetime'] = $caldav_event['end_datetime'];
 
                     if ($local_event['is_unavailability']) {
                         $local_event['notes'] = $calendar_notes;
-                        $local_event['location'] = $caldav_event['location'];
+                        $local_event['location'] = '';
                     }
 
                     // Validation and database failures now propagate rather than triggering deletion.
@@ -474,15 +472,13 @@ class Caldav extends EA_Controller
                         continue;
                     }
 
-                    $notes = trim($caldav_event['summary'] . ' ' . $caldav_event['description']);
-
                     // Only an established UID identifies a remote projection. Equal
                     // text and timestamps are not proof that a local block is the same event.
                     $imported_id = Caldav_journal::withoutCapture(fn() => $CI->unavailabilities_model->save([
                         'start_datetime' => $caldav_event['start_datetime'],
                         'end_datetime' => $caldav_event['end_datetime'],
-                        'location' => $caldav_event['location'],
-                        'notes' => $notes,
+                        'location' => '',
+                        'notes' => '',
                         'id_users_provider' => $provider_id,
                         'id_caldav_calendar' => $caldav_event['id'],
                     ]));

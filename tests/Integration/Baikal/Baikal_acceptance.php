@@ -178,7 +178,12 @@ class Baikal_acceptance extends EA_Controller
             $this->verify($response->getStatusCode() === 200, 'HTTP endpoint failed: ' . $path . ' (' .
                 $response->getStatusCode() . ') ' . substr($body, 0, 500));
             $result = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
-            $this->verify($path === 'calendar/get_calendar_appointments' ? isset($result['calendar_layers']) : (($result['success'] ?? false) === true), 'Unsuccessful endpoint: ' . $path);
+            $this->verify(match ($path) {
+                'calendar/get_calendar_appointments' => isset($result['calendar_layers']),
+                'calendar/get_calendar_appointments_for_table_view' => isset($result['unavailabilities']),
+                'unavailabilities/search' => array_is_list($result),
+                default => ($result['success'] ?? false) === true,
+            }, 'Unsuccessful endpoint: ' . $path);
             $this->verify(!str_contains($body, self::PASSWORD), 'Stored password was exposed in an HTTP response.');
             return $result;
         };
@@ -571,8 +576,15 @@ class Baikal_acceptance extends EA_Controller
         ]);
         $layerUid = 'calendar-layer-baikal-ci';
         $layerHref = $layerUid . '.ics';
-        $this->put($layerHref, $this->calendar($layerUid, $this->day(3, '11:30:00'), $this->day(3, '12:00:00')));
+        $this->put($layerHref, $this->calendar($layerUid, $this->day(3, '11:30:00'), $this->day(3, '12:00:00'),
+            ['DESCRIPTION:PRIVATE-BAIKAL-CONTENT-CI', 'LOCATION:PRIVATE-BAIKAL-LOCATION-CI']));
         $this->sync();
+        $projection = $this->checkBusy($layerUid, $this->day(3, '11:30:00'), $this->day(3, '12:00:00'));
+        $this->verify(empty($projection['notes']) && empty($projection['location']), 'Fresh import retained private fields.');
+        // Emulate pre-upgrade projection data without changing any DAV resource.
+        $this->db->where('id', $projection['id'])->update('appointments', [
+            'notes' => 'PRIVATE-BAIKAL-CONTENT-CI', 'location' => 'PRIVATE-BAIKAL-LOCATION-CI',
+        ]);
         $layerSnapshot = $this->events();
         $layers = $post('calendar/get_calendar_appointments', [
             'record_id' => $pid, 'filter_type' => FILTER_TYPE_PROVIDER, 'start_date' => $viewDate, 'end_date' => $viewDate,
@@ -587,12 +599,31 @@ class Baikal_acceptance extends EA_Controller
             in_array('Easy!Appointments · OWAVI RDV', array_column($layers['unavailabilities'], 'calendar_source_label'), true) &&
             !str_contains(json_encode($layers['calendar_layers']), 'disposable-secret'),
             'Calendar overlay does not distinguish the three sources.');
+        $this->verify(!str_contains(json_encode($layers), 'PRIVATE-BAIKAL-') &&
+            str_contains(json_encode($layers), 'Layer local fixture'), 'Calendar response leaked legacy private content or hid local notes.');
+        $table = $post('calendar/get_calendar_appointments_for_table_view', ['start_date' => $viewDate, 'end_date' => $viewDate]);
+        $this->verify(!str_contains(json_encode($table), 'PRIVATE-BAIKAL-') &&
+            str_contains(json_encode($table), 'Layer local fixture') &&
+            in_array(true, array_column($table['unavailabilities'], 'read_only'), true), 'Table view privacy failed.');
+        $encoded = $this->unavailabilities_model->find($projection['id']);
+        $this->unavailabilities_model->api_encode($encoded);
+        $this->verify(!str_contains(json_encode($encoded), 'PRIVATE-BAIKAL-') && $encoded['readOnly'] &&
+            $encoded['caldavCalendarId'] === null, 'API exposed private content or remote identity.');
+        $this->verify($post('unavailabilities/search', ['keyword' => 'PRIVATE-BAIKAL-']) === [],
+            'Search revealed external private notes or location.');
+        $this->verify(!str_contains(json_encode($this->unavailabilities_model->to_options()), 'PRIVATE-BAIKAL-'),
+            'Dropdown revealed external private notes.');
         if (getenv('EA_BROWSER_TEST') === '1') {
             passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-calendar-layers.cjs') .
                 ' ' . escapeshellarg($viewDate), $exit);
             $this->verify($exit === 0, 'Real browser calendar layer filters failed.');
         }
         $this->verify($this->events() === $layerSnapshot, 'Calendar overlay made a remote modification.');
+        $this->sync();
+        $clean = $this->unavailabilities_model->find($projection['id']);
+        $this->verify(empty($clean['notes']) && empty($clean['location']) && $this->events() === $layerSnapshot,
+            'Normal read-only synchronization did not sanitize legacy projection or altered remote resource.');
+        $this->passed('External privacy: import, legacy overlay, table, API, search, dropdown, read-only remote resync');
         // Only disposable test data is removed, before returning to the existing fixture.
         $this->unavailabilities_model->delete($layerBlock);
         $this->remove($layerHref);

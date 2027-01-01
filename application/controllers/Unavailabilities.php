@@ -1,4 +1,5 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
+require_once APPPATH . 'libraries/Calendar_privacy.php';
 
 /* ----------------------------------------------------------------------------
  * Easy!Appointments - Online Appointment Scheduler
@@ -104,7 +105,8 @@ class Unavailabilities extends EA_Controller
                 $unavailabilities = array_values($unavailabilities);
             }
 
-            json_response($unavailabilities);
+            $this->output->set_header('Cache-Control: no-store');
+            json_response(Calendar_privacy::maskRows($unavailabilities));
         } catch (Throwable $e) {
             json_exception($e);
         }
@@ -188,7 +190,8 @@ class Unavailabilities extends EA_Controller
 
             $unavailability = $this->unavailabilities_model->find($unavailability_id);
 
-            json_response($unavailability);
+            $this->output->set_header('Cache-Control: no-store');
+            json_response(Calendar_privacy::mask($unavailability));
         } catch (Throwable $e) {
             json_exception($e);
         }

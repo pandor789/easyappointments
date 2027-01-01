@@ -25,6 +25,17 @@ const assert = require('node:assert/strict');
         await page.locator('.fc-layer-outlook').first().waitFor({state:'visible', timeout:15000});
         await page.locator('.fc-layer-baikal').first().waitFor({state:'visible'});
         await page.locator('.fc-layer-easyappointments').first().waitFor({state:'visible'});
+        const external = await page.evaluate(() => $('#calendar').data('fullCalendar').getEvents()
+            .filter(e => e.classNames.includes('fc-calendar-external')).map(e => ({
+                title:e.title, data:e.extendedProps.data, editable:e.startEditable,
+            })));
+        assert(external.length >= 2);
+        for (const e of external) {
+            assert(!JSON.stringify(e).includes('PRIVATE-BAIKAL-'));
+            assert(/Busy|Occupé|Synced appointment|Rendez-vous synchronisé/.test(e.title));
+            assert.equal(e.editable, false);
+        }
+        assert((await page.locator('#calendar-layers-status').innerText()).includes('Europe/Paris'));
         for (const [toggle,kind] of [['outlook','outlook'],['baikal','baikal'],['ea','easyappointments']]) {
             await page.locator('#calendar-layer-' + toggle).uncheck();
             await page.locator('.fc-layer-' + kind).first().waitFor({state:'detached'});

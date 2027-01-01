@@ -451,7 +451,7 @@ App.Utils.CalendarTableView = (function () {
         let displayEdit;
         let displayDelete;
 
-        if ($target.hasClass('fc-blocked-period')) {
+        if ($target.hasClass('fc-blocked-period') || $target.hasClass('fc-calendar-external')) {
             // Blocked periods are read-only
 
             $html = App.Utils.CalendarEventPopover.buildBlockedPeriodPopover(info);
@@ -498,6 +498,7 @@ App.Utils.CalendarTableView = (function () {
      * @param {Object} info - FullCalendar event info.
      */
     function onEventResize(info) {
+        if (info.event.classNames.includes('fc-calendar-external')) { info.revert(); return; }
         if (!vars('privileges').appointments.edit) {
             info.revert();
             App.Layouts.Backend.displayNotification(lang('no_privileges_edit_appointments'));
@@ -597,6 +598,7 @@ App.Utils.CalendarTableView = (function () {
      * @param {Object} info - FullCalendar event info.
      */
     function onEventDrop(info) {
+        if (info.event.classNames.includes('fc-calendar-external')) { info.revert(); return; }
         if (!vars('privileges').appointments.edit) {
             info.revert();
             App.Layouts.Backend.displayNotification(lang('no_privileges_edit_appointments'));
@@ -900,15 +902,17 @@ App.Utils.CalendarTableView = (function () {
         const calendarEvents = unavailabilities
             .filter((u) => Number(u.id_users_provider) === Number(providerId))
             .map((unavailability) => ({
-                title: lang('unavailability'),
+                title: unavailability.read_only ? (unavailability.calendar_source_label || 'External') + ' · ' + (document.documentElement.lang.startsWith('fr') ? 'Occupé' : 'Busy') : lang('unavailability'),
                 start: moment(unavailability.start_datetime).toDate(),
                 end: moment(unavailability.end_datetime).toDate(),
                 allDay: false,
                 color: EVENT_COLORS.unavailability,
                 display: 'block',
-                editable: true,
-                className: 'fc-unavailability fc-custom',
-                data: unavailability,
+                editable: !unavailability.read_only,
+                startEditable: !unavailability.read_only,
+                durationEditable: !unavailability.read_only,
+                className: unavailability.read_only ? 'fc-calendar-external fc-unavailability' : 'fc-unavailability fc-custom',
+                data: unavailability.read_only ? {name: unavailability.calendar_source_label, notes: ''} : unavailability,
             }));
 
         $providerColumn.find('.calendar-wrapper').data('fullCalendar').addEventSource(calendarEvents);

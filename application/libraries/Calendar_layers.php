@@ -3,6 +3,7 @@
 require_once APPPATH . 'libraries/Caldav_journal.php';
 require_once APPPATH . 'libraries/Outlook_calendar_store.php';
 require_once APPPATH . 'libraries/Calendar_identity.php';
+require_once APPPATH . 'libraries/Calendar_privacy.php';
 
 /** Read-only presentation of the existing local synchronization state.
  * Visibility never changes availability, queues, appointments or remote calendars.
@@ -51,6 +52,7 @@ final class Calendar_layers
                 $outlook[] = [
                     'provider_id' => $id, 'provider_name' => $name, 'source_label' => Calendar_identity::label('outlook', $identity['outlook_name']),
                     'start_datetime' => $interval['start_datetime'], 'end_datetime' => $interval['end_datetime'],
+                    'timezone' => $provider['timezone'],
                 ];
             }
             $status[] = ['provider_id' => $id, 'provider_name' => $name, 'timezone' => $provider['timezone'],
@@ -93,6 +95,7 @@ final class Calendar_layers
             };
         }
         unset($row);
+        $response['unavailabilities'] = Calendar_privacy::maskRows($response['unavailabilities']);
         $response['calendar_layers'] = ['providers' => $status, 'outlook_busy' => $outlook];
         return $response;
     }

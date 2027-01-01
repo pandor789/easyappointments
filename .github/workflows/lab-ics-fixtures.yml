@@ -9,6 +9,7 @@ on:
       - lab/calendar-supervision-v1
       - lab/calendar-layers-v1
       - lab/calendar-identities-v1
+      - lab/calendar-privacy-timezone-v1
 permissions:
   contents: read
 jobs:
@@ -35,6 +36,9 @@ jobs:
           php -l application/libraries/Calendar_identity.php
           php -l application/controllers/Outlook_settings.php
           php -l application/libraries/Calendar_layers.php
+          php -l application/libraries/Calendar_privacy.php
+          php -l application/models/Unavailabilities_model.php
+          php -l application/controllers/Unavailabilities.php
           php -l application/libraries/Calendar_subscription.php
           php -l application/controllers/Calendar_feed.php
           php -l application/controllers/Calendar.php

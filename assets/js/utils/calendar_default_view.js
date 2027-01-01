@@ -74,6 +74,20 @@ App.Utils.CalendarDefaultView = (function () {
         } catch (e) { /* default: all sources visible */ }
     }
 
+    // The calendar displays provider wall times. Label the actual zone and
+    // format UTC sync timestamps in that same zone; never apply a fixed offset.
+    function layerSyncTime(value, zone) {
+        if (!value) return '';
+        const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value.replace(' ', 'T') + 'Z' : value;
+        const date = new Date(iso);
+        try {
+            return new Intl.DateTimeFormat(fr ? 'fr-FR' : undefined, {
+                timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+            }).format(date);
+        } catch (e) { return Number.isNaN(date.getTime()) ? '' : date.toISOString(); }
+    }
+
     function renderLayerStatus(response) {
         const status = document.getElementById('calendar-layers-status');
         if (!status) return;
@@ -90,16 +104,16 @@ App.Utils.CalendarDefaultView = (function () {
             const div = document.createElement('div');
             const baikal = provider.baikal_enabled
                 ? (provider.baikal_last_success ? layerLabel('dernière synchronisation : ', 'last sync: ') +
-                    new Date(provider.baikal_last_success).toLocaleString(fr ? 'fr-FR' : undefined) :
+                    layerSyncTime(provider.baikal_last_success, provider.timezone) :
                     layerLabel('configuré, aucun succès enregistré', 'configured, no success recorded'))
                 : layerLabel('non connecté', 'not connected');
             const identity = provider.identity || {};
             const baikalLabel = identity.baikal_name && identity.baikal_name !== 'Baïkal' ? 'Baïkal · ' + identity.baikal_name : 'Baïkal';
             const outlookLabel = identity.outlook_name && identity.outlook_name !== 'Outlook' ? 'Outlook · ' + identity.outlook_name : 'Outlook';
-            div.textContent = provider.provider_name + ' · ' + baikalLabel + ' : ' + baikal +
+            div.textContent = provider.provider_name + ' · ' + layerLabel('Fuseau de l’agenda : ', 'Calendar timezone: ') + provider.timezone + ' · ' + baikalLabel + ' : ' + baikal +
                 (provider.baikal_conflicts ? ' · ' + provider.baikal_conflicts + ' ' + layerLabel('conflit(s)', 'conflict(s)') : '') +
                 ' · ' + outlookLabel + ' : ' + (states[provider.outlook_state] || states.unavailable);
-            if (provider.outlook_last_success) div.textContent += ' (' + provider.outlook_last_success + ' UTC)';
+            if (provider.outlook_last_success) div.textContent += ' (' + layerSyncTime(provider.outlook_last_success, provider.timezone) + ')';
             status.appendChild(div);
         });
         if (!providers.length) status.textContent = layerLabel('Aucun prestataire dans ce filtre.', 'No provider in this filter.');
@@ -144,13 +158,13 @@ App.Utils.CalendarDefaultView = (function () {
             if (!visible[row.calendar_source]) return;
             const source = row.calendar_source;
             const prefix = source === 'baikal' ? (row.calendar_source_label || 'Baïkal') : layerLabel('Externe / non vérifié', 'External / unverified');
-            const notes = row.notes ? String(row.notes).slice(0, 60) : layerLabel('Occupé', 'Busy');
+            const notes = layerLabel('Occupé', 'Busy');
             events.push(externalEvent(source, prefix + ' · ' + notes, row.start_datetime, row.end_datetime,
                 [row.provider?.first_name, row.provider?.last_name].filter(Boolean).join(' ')));
         });
         if (visible.outlook) {
             (response.calendar_layers?.outlook_busy || []).forEach(row => events.push(externalEvent('outlook',
-                (row.source_label || 'Outlook') + ' · ' + layerLabel('Occupé', 'Busy'), row.start_datetime, row.end_datetime, row.provider_name)));
+                (row.source_label || 'Outlook') + ' · ' + layerLabel('Occupé', 'Busy'), row.start_datetime, row.end_datetime, [row.provider_name, row.timezone].filter(Boolean).join(' · '))));
         }
         fullCalendar.addEventSource(events);
         renderLayerStatus(response);
