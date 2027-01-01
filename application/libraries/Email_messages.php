@@ -241,6 +241,20 @@ class Email_messages
         $php_mailer->send();
     }
 
+    /** Uses the same sender and SMTP credentials, without touching appointments or the queue. */
+    public function send_admin_probe(string $address, int $number): void
+    {
+        if (config('protocol') !== 'smtp' || !filter_var($address, FILTER_VALIDATE_EMAIL)) {
+            throw new RuntimeException('Invalid SMTP test configuration.');
+        }
+        $fr = config('language') === 'french';
+        $body = $fr ? 'Test de messagerie demandé depuis votre compte administrateur. Aucun rendez-vous ne sera créé.'
+            : 'Mail test requested from your administrator account. No appointment will be created.';
+        $mailer = $this->get_php_mailer($address, 'Gestionnaire de RDV · Test SMTP #' . $number, $body);
+        $mailer->Timeout = 12;
+        if (!$mailer->send()) throw new RuntimeException('SMTP handoff not confirmed.');
+    }
+
     /**
      * Create PHP Mailer instance based on the email configuration.
      *
@@ -260,7 +274,8 @@ class Email_messages
         $php_mailer = new PHPMailer(true);
 
         $php_mailer->CharSet = 'UTF-8';
-        $php_mailer->SMTPDebug = config('smtp_debug') ? SMTP::DEBUG_SERVER : null;
+        // Never expose SMTP dialogue or credentials in browser responses or worker output.
+        $php_mailer->SMTPDebug = SMTP::DEBUG_OFF;
 
         if (config('protocol') === 'smtp') {
             $php_mailer->isSMTP();

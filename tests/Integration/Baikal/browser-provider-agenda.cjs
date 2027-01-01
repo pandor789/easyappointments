@@ -32,7 +32,7 @@ const assert = require('node:assert/strict');
         await page.waitForSelector('#calendar');
         assert.equal(await page.locator('#footer img[alt*="Tselegidis"],#footer a[href*="alextselegidis"]').count(),0);
         assert(!(await page.innerText('#footer')).includes('Software Development'));
-        assert((await page.innerText('#footer')).includes('1.6.1~ynh16'));
+        assert((await page.innerText('#footer')).includes('1.6.1~ynh17'));
         await page.click('#rdv-credits');
         await page.waitForSelector('#rdv-credits-page');
         const credits=await page.innerText('#rdv-credits-page');
@@ -133,6 +133,15 @@ const assert = require('node:assert/strict');
         await page.waitForFunction(()=>document.getElementById('rdv-count-all').textContent==='0' &&
             !document.querySelector('#rdv-results[aria-busy]') && !document.getElementById('rdv-search').value);
         assert.deepEqual(writes,['POST','POST']);
+        await page.goto(base+'mail_center');
+        for (const width of [1440,390,820]) {
+            await page.setViewportSize({width,height:900});
+            await page.waitForSelector('#rdv-mail');
+            assert(await page.isVisible('#mail-probe'));
+            assert.equal(await page.locator('#rdv-probe input[name=confirm]').isChecked(),false);
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
+        }
+        console.log('PASS: Admin mail centre at desktop, phone and tablet widths');
         assert.deepEqual(errors,[]);
         console.log('PASS: Chrome agenda, history, paging, details, editor, preview scoped beyond filters and one confirmation for two batches');
     } finally {await browser.close();}

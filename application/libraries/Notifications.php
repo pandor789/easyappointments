@@ -20,6 +20,7 @@
  */
 require_once APPPATH . 'libraries/Appointment_notification_outbox.php';
 require_once APPPATH . 'libraries/Caldav_journal.php';
+require_once APPPATH . 'libraries/Mail_attempt.php';
 
 class Notifications
 {
@@ -102,7 +103,8 @@ class Notifications
                 $message = $manage_mode ? '' : lang('thank_you_for_appointment');
 
                 try {
-                    $this->CI->email_messages->send_appointment_saved(
+                    Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'customer', null,
+                        fn() => $this->CI->email_messages->send_appointment_saved(
                         $appointment,
                         $provider,
                         $service,
@@ -114,7 +116,7 @@ class Notifications
                         $customer['email'],
                         $ics_stream,
                         $customer['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to customer', $appointment['id'] ?? null);
@@ -134,7 +136,8 @@ class Notifications
                 $message = $manage_mode ? '' : lang('appointment_link_description');
 
                 try {
-                    $this->CI->email_messages->send_appointment_saved(
+                    Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'provider', (int)$provider['id'],
+                        fn() => $this->CI->email_messages->send_appointment_saved(
                         $appointment,
                         $provider,
                         $service,
@@ -148,7 +151,7 @@ class Notifications
                         // a second calendar invitation for that same provider.
                         !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                         $provider['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to provider', $appointment['id'] ?? null);
@@ -169,7 +172,8 @@ class Notifications
                 $message = $manage_mode ? '' : lang('appointment_link_description');
 
                 try {
-                    $this->CI->email_messages->send_appointment_saved(
+                    Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'admin', (int)$admin['id'],
+                        fn() => $this->CI->email_messages->send_appointment_saved(
                         $appointment,
                         $provider,
                         $service,
@@ -181,7 +185,7 @@ class Notifications
                         $admin['email'],
                         !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                         $admin['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to admin', $appointment['id'] ?? null);
@@ -206,7 +210,8 @@ class Notifications
                 $message = $manage_mode ? '' : lang('appointment_link_description');
 
                 try {
-                    $this->CI->email_messages->send_appointment_saved(
+                    Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'secretary', (int)$secretary['id'],
+                        fn() => $this->CI->email_messages->send_appointment_saved(
                         $appointment,
                         $provider,
                         $service,
@@ -218,7 +223,7 @@ class Notifications
                         $secretary['email'],
                         !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                         $secretary['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to secretary', $appointment['id'] ?? null);
@@ -282,7 +287,8 @@ class Notifications
                 $this->CI->lang->load('translations');
 
                 try {
-                    $this->CI->email_messages->send_appointment_deleted(
+                    Mail_attempt::deliver((int)$appointment['id'], 'delete', 'provider', (int)$provider['id'],
+                        fn() => $this->CI->email_messages->send_appointment_deleted(
                         $appointment,
                         $provider,
                         $service,
@@ -291,7 +297,7 @@ class Notifications
                         $provider['email'],
                         $cancellation_reason,
                         $provider['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to provider', $appointment['id'] ?? null);
@@ -307,7 +313,8 @@ class Notifications
                 $this->CI->lang->load('translations');
 
                 try {
-                    $this->CI->email_messages->send_appointment_deleted(
+                    Mail_attempt::deliver((int)$appointment['id'], 'delete', 'customer', null,
+                        fn() => $this->CI->email_messages->send_appointment_deleted(
                         $appointment,
                         $provider,
                         $service,
@@ -316,7 +323,7 @@ class Notifications
                         $customer['email'],
                         $cancellation_reason,
                         $customer['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to customer', $appointment['id'] ?? null);
@@ -335,7 +342,8 @@ class Notifications
                 $this->CI->lang->load('translations');
 
                 try {
-                    $this->CI->email_messages->send_appointment_deleted(
+                    Mail_attempt::deliver((int)$appointment['id'], 'delete', 'admin', (int)$admin['id'],
+                        fn() => $this->CI->email_messages->send_appointment_deleted(
                         $appointment,
                         $provider,
                         $service,
@@ -344,7 +352,7 @@ class Notifications
                         $admin['email'],
                         $cancellation_reason,
                         $admin['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to admin', $appointment['id'] ?? null);
@@ -367,7 +375,8 @@ class Notifications
                 $this->CI->lang->load('translations');
 
                 try {
-                    $this->CI->email_messages->send_appointment_deleted(
+                    Mail_attempt::deliver((int)$appointment['id'], 'delete', 'secretary', (int)$secretary['id'],
+                        fn() => $this->CI->email_messages->send_appointment_deleted(
                         $appointment,
                         $provider,
                         $service,
@@ -376,7 +385,7 @@ class Notifications
                         $secretary['email'],
                         $cancellation_reason,
                         $secretary['timezone'],
-                    );
+                    ));
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-deleted to secretary', $appointment['id'] ?? null);
@@ -389,9 +398,9 @@ class Notifications
                 'Notifications - Could not email cancellation details of appointment (' .
                     ($appointment['id'] ?? '-') .
                     ') : ' .
-                    $e->getMessage(),
+                    get_class($e),
             );
-            log_message('error', $e->getTraceAsString());
+
         } finally {
             config(['language' => $current_language ?? 'english']);
             $this->CI->lang->load('translations');
@@ -403,8 +412,8 @@ class Notifications
     {
         log_message(
             'error',
-            'Notifications - Could not email ' . $message . ' (' . ($appointment_id ?? '-') . ') : ' . $e->getMessage(),
+            'Notifications - Could not email ' . $message . ' (' . ($appointment_id ?? '-') . ') : ' . get_class($e),
         );
-        log_message('error', $e->getTraceAsString());
+
     }
 }

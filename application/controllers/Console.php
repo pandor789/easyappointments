@@ -183,6 +183,9 @@ class Console extends EA_Controller
     public function appointment_notifications(): void
     {
         Appointment_notification_outbox::process();
+        // Keep only recent technical metadata. Never delete or replay queue items here.
+        $this->db->where('created_at <',gmdate('Y-m-d H:i:s', time()-30*86400))->delete('mail_attempts');
+        touch(FCPATH . 'storage/cache/rdv-mail-worker.stamp');
     }
 
     /** Inspect email jobs without exposing customer data or cancellation reasons. */

@@ -196,6 +196,7 @@ class Baikal_acceptance extends EA_Controller
             'Anonymous audit access was allowed.');
         $this->verify($web->get('caldav_settings/supervision', ['query' => ['provider_id' => $this->provider['id']]])->getStatusCode() === 403,
             'Anonymous supervision access was allowed.');
+        $this->verify($web->get('mail_center')->getStatusCode()===403,'Anonymous mail log access.');
         $web->get('login');
         $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
         $this->webPost = $request;
@@ -1464,6 +1465,11 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($job($futureId)['state']==='sent' && $job($secondId)['state']==='sent' &&
             $customerCount()===$mailBeforeClear+1 && $secondCount()===1,
             'Bulk cancellation must send exactly one customer email per future booking and none for the past.');
+        $customersSent = $this->db->where_in('appointment_id',[$futureId,$secondId])
+            ->where('kind','delete')->where('audience','customer')->where('state','accepted')
+            ->where('staff_id',null)->get('mail_attempts')->result_array();
+        $this->verify(count($customersSent)===2 && count(array_unique(array_column($customersSent,'appointment_id')))===2,
+            'Recipient trace missing or duplicated on future cancellations.');
         $this->passed('Bulk cancellation via Mailpit: 105 bookings, 103 past, 2 future, one message per customer across two batches');
         setting(['disable_booking' => '1']);
         $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
@@ -1528,6 +1534,30 @@ class Baikal_acceptance extends EA_Controller
             $this->sync();
             setting(['owavi_portal_enabled'=>'0','owavi_mirotalk_enabled'=>'0','display_terms_and_conditions'=>'0','display_privacy_policy'=>'0']);
         }
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $adminID=(int)$this->db->get_where('user_settings',['username'=>'administrator'])->row()->id_users;
+        $adminMail=$this->db->get_where('users',['id'=>$adminID])->row()->email;
+        $inbox = fn()=>json_decode((string)$mail->get('api/v1/messages?limit=200')->getBody(),true)['messages'];
+        $probes = fn()=>array_values(array_filter($inbox(),fn($msg)=>str_contains($msg['Subject'],'Test SMTP #')));
+        $snapshot=fn()=>[$this->db->order_by('appointment_id')->get('appointment_notification_outbox')->result_array(),
+            $this->db->count_all('appointments'),$this->events()];
+        $beforeProbe=$snapshot();
+        $response=($this->webGet)('mail_center',['appointment'=>$futureId]);
+        $this->verify($response->getStatusCode()===200 && str_contains((string)$response->getBody(),'id="rdv-probe"'),
+            'Admin mail page missing or test unavailable: '.substr(strip_tags((string)$response->getBody()),0,250));
+        $this->verify(($this->webGet)('mail_center/probe')->getStatusCode()===405 &&
+            ($this->guardedPost)('mail_center/probe',[])->getStatusCode()===400 && !$probes(),
+            'GET or unconfirmed POST was allowed to send an email.');
+        for ($i=0;$i<2;$i++) {
+            $r=($this->guardedPost)('mail_center/probe',['confirm'=>'self','email'=>'unwanted@example.invalid']);
+            $this->verify(in_array($r->getStatusCode(),[302,303],true),'Probe did not redirect: '.substr(strip_tags((string)$r->getBody()),0,250));
+        }
+        $testMails=$probes();
+        $this->verify(count($testMails)===1 && array_column($testMails[0]['To'],'Address')===[$adminMail]
+            && $beforeProbe===$snapshot() && $this->db->where('kind','test')->where('state','accepted')->count_all_results('mail_attempts')===1,
+            'Probe sent to wrong address, sent twice or affected live jobs.');
+        $this->passed('Mailpit admin probe, forced self-address, request guard, throttling, untouched outbox and calendars');
     }
 
     private function recoverySetup(): void

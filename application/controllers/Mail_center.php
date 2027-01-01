@@ -1,0 +1,95 @@
+<?php defined('BASEPATH') or exit('No direct script access allowed');
+
+require_once APPPATH . 'libraries/Mail_attempt.php';
+
+final class Mail_center extends EA_Controller
+{
+    private array $admin;
+
+    public function __construct()
+    {
+        parent::__construct();
+        $this->output->set_header('Cache-Control: no-store, private');
+        if (!session('user_id') || session('role_slug') !== DB_SLUG_ADMIN || cannot('edit', PRIV_SYSTEM_SETTINGS)) {
+            show_error('Forbidden',403);
+        }
+        // Check the actual account again, including on POST after a role change.
+        $this->admin = $this->db->select('users.id, users.email')->from('users')
+            ->join('roles','roles.id = users.id_roles')->where('roles.slug',DB_SLUG_ADMIN)
+            ->where('users.id',(int)session('user_id'))->get()->row_array() ?: [];
+        if (!$this->admin) show_error('Forbidden',403);
+    }
+
+    private function transport(): array
+    {
+        $host = trim((string)config('smtp_host'));
+        $port = (int)config('smtp_port');
+        $security = strtolower((string)config('smtp_crypto'));
+        $auth = (bool)config('smtp_auth');
+        $sender = config('from_address') ?: setting('company_email');
+        $reply = config('reply_to') ?: setting('company_email');
+        $validHost = preg_match('/^[a-z0-9._:\[\]-]+$/iD',$host) && !str_ends_with(strtolower(rtrim($host,'.')),'.invalid');
+        $issue = match (true) {
+            config('protocol') !== 'smtp' => 'protocol',
+            !$validHost || $port < 1 || $port > 65535 => 'host',
+            !in_array($security,['','ssl','tls'],true) => 'security',
+            $auth && (!config('smtp_user') || !config('smtp_pass')) => 'auth',
+            !filter_var($sender,FILTER_VALIDATE_EMAIL) || !filter_var($reply,FILTER_VALIDATE_EMAIL) => 'sender',
+            !filter_var($this->admin['email'],FILTER_VALIDATE_EMAIL) => 'account',
+            default => '',
+        };
+        return ['host'=>$validHost ? $host : '—', 'port'=>$port, 'auth'=>$auth,
+            'security'=>['tls'=>'STARTTLS','ssl'=>'SMTPS'][$security] ?? '',
+            'smtp'=>config('protocol') === 'smtp', 'issue'=>$issue,
+            'recipient'=>filter_var($this->admin['email'], FILTER_VALIDATE_EMAIL) ? preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']) : '—'];
+    }
+
+    public function index(): void
+    {
+        method('get');
+        $this->load->library('accounts');
+        $counts = $this->db->select('state, COUNT(*) AS quantity',false)
+            ->group_by('state')->get('appointment_notification_outbox')->result_array();
+        $pending = $this->db->select('appointment_id, kind, state, updated_at')
+            ->where_in('state',['waiting','sending','verified','uncertain'])
+            ->order_by('updated_at','ASC')->limit(30)->get('appointment_notification_outbox')->result_array();
+        $filter = (int)request('appointment',0);
+        if ($filter>0) $this->db->where('appointment_id',$filter);
+        $attempts = $this->db->where('created_at >=',gmdate('Y-m-d H:i:s',time()-30*86400))
+            ->order_by('id','DESC')->limit(100)->get('mail_attempts')->result_array();
+        $stamp = FCPATH.'storage/cache/rdv-mail-worker.stamp';
+        $last = is_file($stamp) ? filemtime($stamp) : 0;
+        html_vars(['page_title'=>config('language') === 'french' ? 'Messagerie et notifications' : 'Mail and notifications',
+            'active_menu'=>PRIV_SYSTEM_SETTINGS,
+            'user_display_name'=>$this->accounts->get_user_display_name(session('user_id')),
+            'mail_info'=>['transport'=>$this->transport(), 'attempts'=>$attempts,'pending'=>$pending,
+                'counts'=>array_column($counts,'quantity','state'),'filter'=>$filter,
+                'result'=>$this->session->flashdata('rdv_probe'),
+                'last'=>$last, 'enabled'=>filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN)]]);
+        $this->load->view('pages/mail_center');
+    }
+
+    public function probe(): void
+    {
+        if ($this->input->method() !== 'post') show_error('Method not allowed',405);
+        if ($this->input->post('confirm') !== 'self' || $this->transport()['issue'] !== '') {
+            show_error('SMTP test unavailable',400);
+        }
+        $id = Mail_attempt::reserveProbe((int)$this->admin['id']);
+        $result = 'limited';
+        if ($id !== null) {
+            try {
+                Mail_attempt::finish($id,function () use ($id) {
+                    $this->load->library('email_messages');
+                    $this->email_messages->send_admin_probe($this->admin['email'],$id);
+                });
+                $result = 'accepted';
+            } catch (Throwable $e) {
+                // Do not leak credentials, transport responses or contact data.
+                $result = 'uncertain';
+            }
+        }
+        $this->session->set_flashdata('rdv_probe',$result);
+        redirect('mail_center','location',303);
+    }
+}
