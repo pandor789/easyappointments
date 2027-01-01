@@ -81,6 +81,17 @@ class Booking_confirmation extends EA_Controller
             'display_add_to_google_calendar' => setting('display_add_to_google_calendar', '1'),
         ]);
 
+        if (request('owavi') === '1') {
+            $customer = $this->customers_model->find($appointment['id_users_customer']);
+            $localZone = new DateTimeZone($this->providers_model->find($appointment['id_users_provider'])['timezone']);
+            try { $zone = new DateTimeZone((string) request('zone',$customer['timezone'] ?: $localZone->getName())); }
+            catch (Throwable) { $zone = $localZone; }
+            $start = (new DateTimeImmutable($appointment['start_datetime'], $localZone))->setTimezone($zone);
+            $end = (new DateTimeImmutable($appointment['end_datetime'], $localZone))->setTimezone($zone);
+            html_vars(['owavi_start'=>$start, 'owavi_end'=>$end]);
+            $this->load->view('pages/owavi_confirmation');
+            return;
+        }
         $this->load->view('pages/booking_confirmation');
     }
 

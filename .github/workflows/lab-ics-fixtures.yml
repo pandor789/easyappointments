@@ -11,6 +11,7 @@ on:
       - lab/calendar-identities-v1
       - lab/calendar-privacy-timezone-v1
       - lab/booking-lifecycle-v1
+      - lab/owavi-v4
 permissions:
   contents: read
 jobs:

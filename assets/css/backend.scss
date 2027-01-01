@@ -692,7 +692,10 @@ body .modal.full-screen .modal-push {
     #calendar[data-scale="all"], #calendar[data-scale="day"] {
         .fc-timegrid-slots tr, .fc-timegrid-slot { height: var(--hour-row,14px) !important; line-height: 1 !important; padding-block: 0 !important; }
         .fc-timegrid-slot-label-cushion { padding-block: 0; line-height: 1; }
-        .fc-timegrid-slot-label-frame { line-height: 1; font-size: 11px; }
+        .fc-timegrid-slot-label-frame { line-height: 1; font-size: 11px; height: 11px; }
+        .fc-timegrid-slot-label-cushion { font-size: 11px; line-height: 11px; vertical-align: top; }
+        .fc-timegrid-slots table { line-height: 1; }
+        .fc-timegrid-slots tr { font-size: 11px; }
         .fc-timegrid-event-short .fc-event-time { flex-shrink: 0; }
     }
     @media(max-width: 991px) {
@@ -714,4 +717,14 @@ body .modal.full-screen .modal-push {
         #calendar .fc-toolbar-title { font-size: 1.05rem; }
         #calendar .fc-toolbar .fc-button { padding: .35rem .5rem; }
     }
+}
+
+/* Keep off-screen helper elements from creating horizontal document scroll. */
+body:has(#calendar-page) { overflow-x: clip; }
+#calendar-page .fc-timegrid-slot-lane { font-size: 10px; }
+@media (max-width: 740px) {
+    #calendar-page #layer-strip #calendar-layers-status { font-size:.75rem; line-height:1.28; max-height: 3.9em; overflow-y:auto; }
+    #calendar-page #layer-strip .layer-help { font-size:.75rem; }
+    #calendar-page #layer-strip .form-check { min-height:1.4rem; }
+    #calendar-page #layer-strip .scale-label { flex: 0 0 auto; }
 }

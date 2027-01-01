@@ -53,6 +53,7 @@ class Booking extends EA_Controller
         'end_datetime',
         'location',
         'meeting_link',
+        'owavi_organisation',
         'notes',
         'color',
         'status',
@@ -354,7 +355,27 @@ class Booking extends EA_Controller
             'customer_data' => $customer,
         ]);
 
+        $owavi = request('owavi', setting('owavi_portal_enabled', '0')) === '1';
+        if ($owavi && !$manage_mode && $available_services && $available_providers) {
+            $this->output->set_header('Cache-Control: no-store');
+            $this->load->view('pages/owavi_booking');
+            return;
+        }
         $this->load->view('pages/booking');
+    }
+
+    public function owavi_slots(): void
+    {
+        method('post');
+        $this->output->set_header('Cache-Control: no-store');
+        if (setting('disable_booking')) { json_response(['unavailable'=>true],403); return; }
+        try {
+            require_once APPPATH . 'libraries/Owavi_slots.php';
+            $zone = (string) request('zone');
+            if (!isset($this->timezones->to_array()[$zone])) throw new InvalidArgumentException();
+            json_response((new Owavi_slots())->available((int) request('service'),(int) request('provider'),
+                $zone, (string) request('month',''), request('quick') === '1'));
+        } catch (Throwable $e) { json_response(['unavailable'=>true],422); }
     }
 
     /**
@@ -430,6 +451,13 @@ class Booking extends EA_Controller
 
             // Sanitize appointment fields - only allow expected fields
             $appointment = array_intersect_key($appointment, array_flip($this->allowed_appointment_fields));
+
+            if (!$manage_mode && ($post_data['portal'] ?? '') === 'owavi') {
+                require_once APPPATH . 'libraries/Owavi_slots.php';
+                (new Owavi_slots())->validate($appointment, $customer, $post_data);
+            } else {
+                unset($appointment['owavi_organisation']);
+            }
 
             // Security: Remove appointment ID if not in manage mode to prevent IDOR attacks
             if (!$manage_mode && isset($appointment['id'])) {

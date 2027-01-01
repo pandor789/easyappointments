@@ -1370,6 +1370,23 @@ class Baikal_acceptance extends EA_Controller
         unset($customer['id']); $this->customers_model->save($customer);
         setting(['disable_booking' => '0']);
         $this->passed('Explicit conflict cancellation, future/past bulk plan, customer erasure gates, remote external preserved');
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            $this->cache->delete('rate_limit_key_127.0.0.1');
+            $this->cache->delete('rate_limit_tmp_127.0.0.1');
+            setting(['owavi_portal_enabled'=>'1','display_notes'=>'1','display_email'=>'1',
+                'display_first_name'=>'1','display_last_name'=>'1','display_phone_number'=>'1',
+                'owavi_mirotalk_enabled'=>'1','owavi_mirotalk_service_'.$service['id']=>'choice',
+                'display_terms_and_conditions'=>'1','display_privacy_policy'=>'1']);
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-owavi.cjs'), $exit);
+            $this->verify($exit === 0, 'OWAVI booking journey failed.');
+            $booked = $this->appointments_model->get(['owavi_organisation'=>'OWAVI test']);
+            $this->verify(count($booked) === 1 && $booked[0]['notes'] === 'Sujet conservé' &&
+                str_starts_with($booked[0]['meeting_link'], 'https://video.example.invalid/join?room=') &&
+                $job($booked[0]['id'])['kind'] === 'save', 'The OWAVI form lost data or notification intent.');
+            $this->appointments_model->delete((int) $booked[0]['id']);
+            $this->sync();
+            setting(['owavi_portal_enabled'=>'0','owavi_mirotalk_enabled'=>'0','display_terms_and_conditions'=>'0','display_privacy_policy'=>'0']);
+        }
     }
 
     private function recoverySetup(): void

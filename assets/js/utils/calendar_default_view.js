@@ -194,7 +194,15 @@ App.Utils.CalendarDefaultView = (function () {
             const rows = grid?.querySelectorAll('tr').length;
             if (scroller?.clientHeight && rows) {
                 const px = Math.max(12, (scroller.clientHeight - 4) / rows);
-                $calendar[0].style.setProperty('--hour-row', px + 'px');
+                const row = px + 'px';
+                if ($calendar[0].style.getPropertyValue('--hour-row') !== row) {
+                    $calendar[0].style.setProperty('--hour-row', row);
+                    // Re-run time-grid measurements after the CSS change. Otherwise
+                    // event harnesses retain the previous slat geometry on resize.
+                    grid.getBoundingClientRect();
+                    fullCalendar.render();
+                    requestAnimationFrame(() => fullCalendar.updateSize());
+                }
             }
         }
         fullCalendar.updateSize();
