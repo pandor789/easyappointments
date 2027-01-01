@@ -32,6 +32,151 @@ App.Pages.CaldavSettings = (function () {
     let audit = null;
     let remoteChecks = new Map();
 
+    let groupRunning = false;
+    let groupStop = false;
+    let groupProgress = null;
+
+    function planLabel(code) {
+        return ({
+            protect_customer: t('Protéger le rendez-vous client ; aucune intervention.', 'Protect customer appointment; no intervention.'),
+            preserve_historical: t('Conserver la correspondance historique ; ne pas contacter cette source.', 'Retain historical mapping; do not contact this source.'),
+            preserve_ambiguous: t('Conserver les données ; preuves insuffisantes ou contradictoires.', 'Retain data; evidence insufficient or contradictory.'),
+            verify_remote: t('Vérifier la révision distante avant de décider.', 'Verify remote revision before deciding.'),
+            preserve_remote_not_found: t('Conserver l’indisponibilité et le journal ; UID non retrouvé.', 'Keep local restriction and journal; UID not found.'),
+            preserve_remote_changed: t('Conserver les deux côtés : révision distante modifiée.', 'Retain both sides: remote revision changed.'),
+            preserve_unverified: t('Aucune régularisation proposée : lecture non concluante ou données obsolètes.', 'No reconciliation proposed: inconclusive or obsolete read.'),
+            review_time_difference: t('Comparer les créneaux différents ; aucune consolidation proposée.', 'Compare differing time slots; no consolidation proposed.'),
+            review_duplicate_projection: t('Examiner la projection locale redondante et le miroir distant ; préserver l’original et le journal.', 'Review redundant local projection and remote mirror; retain original and journal.'),
+            review_old_mirror: t('Examiner l’ancien miroir distant identique ; conserver l’indisponibilité et le journal.', 'Review identical historical remote mirror; retain local restriction and journal.'),
+        })[code] || t('Contrôle manuel', 'Manual review');
+    }
+
+    function planCode(row) {
+        const result = remoteChecks.get(row.id);
+        // Customer evidence is always more restrictive, even on an inconclusive request.
+        if (['protect_customer', 'preserve_historical', 'preserve_ambiguous'].includes(row.plan)) return row.plan;
+        return result?.plan || row.plan || 'preserve_ambiguous';
+    }
+
+    function duplicateDetails(row) {
+        const d = row.duplicates;
+        if (!d || d.scope !== 'current') return [t('Doublons : non examinés', 'Duplicates: not examined')];
+        const messages = [];
+        if (d.projection_exact) messages.push(d.projection_exact + ' ' + t('projection(s) vérifiée(s), même UID et créneau', 'verified projection(s), same UID and slot'));
+        else messages.push(t('Aucun doublon local démontré', 'No proven local duplicate'));
+        if (d.projection_overlap) messages.push(d.projection_overlap + ' ' + t('projection(s) qui se chevauchent', 'overlapping projection(s)'));
+        if (d.projection_different) messages.push(d.projection_different + ' ' + t('projection(s) à un autre horaire', 'projection(s) at a different time'));
+        if (d.projection_unknown_interval) messages.push(d.projection_unknown_interval + ' ' + t('projection(s) à comparer manuellement', 'projection(s) requiring manual comparison'));
+        if (d.unverified_linked) messages.push(d.unverified_linked + ' ' + t('lien(s) non prouvé(s)', 'unverified link(s)'));
+        if (d.customer_linked) messages.push(d.customer_linked + ' ' + t('rendez-vous client(s) lié(s) : protéger', 'linked customer appointment(s): protect'));
+        if (d.other_same_slot) messages.push(d.other_same_slot + ' ' + t('autre(s) indisponibilité(s) au même créneau — coïncidence seulement', 'other restriction(s) in same slot — coincidence only'));
+        if (d.other_held_same_uid) messages.push(d.other_held_same_uid + ' ' + t('autre(s) lien(s) protégé(s) du même UID', 'other held mapping(s) of same UID'));
+        if (d.projection_baseline_diff) messages.push(d.projection_baseline_diff + ' ' + t('révision(s) de projection différente(s)', 'projection baseline(s) differ'));
+        return messages;
+    }
+
+    function renderPlan() {
+        const rows = audit.rows;
+        const checked = rows.filter(r => remoteChecks.has(r.id)).length;
+        const present = rows.filter(r => ['same_revision','changed_revision','no_baseline'].includes(remoteChecks.get(r.id)?.state)).length;
+        const absent = rows.filter(r => remoteChecks.get(r.id)?.state === 'not_found').length;
+        const uncertain = checked - present - absent;
+        const duplicated = rows.filter(r => r.duplicates?.projection_exact > 0).length;
+        const eligible = rows.filter(r => r.can_check).length;
+        $('#held-review-plan-summary').text(
+            checked + ' ' + t('lectures tentées', 'reads attempted') + ' · ' + eligible + ' ' + t('lignes vérifiables', 'eligible rows') + ' · ' +
+            present + ' ' + t('événement(s) retrouvé(s)', 'event(s) found') + ' · ' +
+            absent + ' ' + t('non retrouvé(s)', 'not found') + ' · ' +
+            uncertain + ' ' + t('non concluante(s)', 'inconclusive') + ' · ' +
+            duplicated + ' ' + t('correspondance(s) avec projection redondante locale', 'mapping(s) with redundant local projection')
+        );
+        const groups = new Map();
+        rows.forEach(row => {
+            const plan = planCode(row);
+            groups.set(plan, (groups.get(plan) || 0) + 1);
+        });
+        const $list = $('#held-review-plan-groups').empty();
+        for (const [plan, n] of groups) $('<li>').text(n + ' — ' + planLabel(plan)).appendTo($list);
+        if (!groups.size) $('<li>', {class: 'text-muted'}).text(t('Aucune correspondance à examiner.', 'No mappings to review.')).appendTo($list);
+        $('#held-review-all').text(t('Vérifier toute la page en lecture seule', 'Verify entire page read-only') + ' (' + eligible + ' / ' + rows.length + ')');
+        if (groupProgress) {
+            $('#held-review-progress').prop('hidden', false);
+            $('#held-review-progress-bar').attr('max', Math.max(1, groupProgress.total)).val(groupProgress.done);
+            $('#held-review-progress-text').text(groupProgress.done + '/' + groupProgress.total + ' ' +
+                t('lectures tentées sur cette page', 'reads attempted on this page') + (groupProgress.message ? ' — ' + groupProgress.message : ''));
+        } else {
+            $('#held-review-progress').prop('hidden', true);
+        }
+    }
+
+    async function checkOne(row) {
+        const result = requireSuccess(await App.Http.CaldavSettings.heldCheck($provider.val(), row.id));
+        if (result.journal_id !== row.id) throw new Error(t('Réponse incohérente.', 'Unexpected response.'));
+        remoteChecks.set(row.id, result.remote);
+        return result.remote;
+    }
+
+    // One click, one browser-controlled queue, one DAV check at a time. This
+    // avoids PHP timeouts from a long monolithic request, and respects session
+    // locks and CSRF. After three inconclusive reads in a row the queue stops;
+    // unattempted rows remain explicitly unchecked. No write operation is run.
+    async function verifyPage() {
+        const selectedPage = audit.page;
+        await readAudit(selectedPage);
+        const initial = new Map(audit.rows.map(r => [r.id, JSON.stringify(r)]));
+        const queue = audit.rows.filter(r => r.can_check);
+        groupRunning = true;
+        groupStop = false;
+        groupProgress = { done: 0, total: queue.length, message: '' };
+        let failures = 0;
+        renderAudit();
+        try {
+            for (const row of queue) {
+                if (groupStop) break;
+                let result;
+                try {
+                    result = await checkOne(row);
+                } catch (error) {
+                    result = { state: 'unverified', relation: 'unknown', plan: 'preserve_unverified' };
+                    remoteChecks.set(row.id, result);
+                }
+                ++groupProgress.done;
+                failures = ['unverified','obsolete'].includes(result.state) ? failures + 1 : 0;
+                renderAudit();
+                if (failures >= 3) {
+                    groupStop = true;
+                    groupProgress.message = t('Suspendu après trois lectures non concluantes consécutives.', 'Stopped after three consecutive inconclusive reads.');
+                    break;
+                }
+            }
+            if (!groupProgress.message) groupProgress.message = groupStop
+                ? t('Arrêt demandé ; les autres lignes restent non vérifiées.', 'Stopped by request; remaining rows are unchecked.')
+                : t('Lecture groupée terminée.', 'Grouped read completed.');
+            // Refresh inventory locally. Any changed evidence invalidates the plan
+            // from the earlier read; the remote calendar is not read again here.
+            try {
+                const fresh = requireSuccess(await App.Http.CaldavSettings.heldInventory($provider.val(), selectedPage));
+                const saved = new Map();
+                for (const row of fresh.rows) {
+                    if (remoteChecks.has(row.id)) {
+                        saved.set(row.id, initial.get(row.id) === JSON.stringify(row)
+                            ? remoteChecks.get(row.id)
+                            : { state: 'obsolete', relation: 'unknown', plan: 'preserve_unverified' });
+                    }
+                }
+                audit = fresh;
+                remoteChecks = saved;
+            } catch (error) {
+                for (const id of remoteChecks.keys()) remoteChecks.set(id, { state: 'obsolete', relation: 'unknown', plan: 'preserve_unverified' });
+                groupProgress.message += ' ' + t('Inventaire final indisponible : résultats à revoir.', 'Final inventory unavailable: results need review.');
+            }
+        } finally {
+            groupRunning = false;
+            groupStop = false;
+            renderAudit();
+        }
+    }
+
     function localLabel(value) {
         const labels = {
             missing: t('Absent de la base locale', 'Not in local database'),
@@ -92,6 +237,7 @@ App.Pages.CaldavSettings = (function () {
     function clearAudit() {
         audit = null;
         remoteChecks = new Map();
+        groupProgress = null;
         $('#held-review-rows').empty();
         $('#held-review-results').prop('hidden', true);
     }
@@ -124,23 +270,32 @@ App.Pages.CaldavSettings = (function () {
                 $('<div>', { class: 'small text-muted' }).text(localLabel(row.local_link) + ' · ' + localLabel(row.local_revision))
             );
             if (row.local_start) $('<div>', { class: 'small' }).text(row.local_start + ' — ' + row.local_end).appendTo($local);
+            for (const message of duplicateDetails(row)) $('<div>', {class: 'small mt-1'}).text(message).appendTo($local);
             const $remote = $('<td>').append($('<div>', { class: 'small fw-semibold' }).text(remoteLabel(detail?.state || 'unchecked')));
-            if (detail?.start) $('<div>', { class: 'small' }).text(detail.start + ' — ' + detail.end).appendTo($remote);
+            if (detail?.start) {
+                $('<div>', { class: 'small' }).text(detail.start + ' — ' + detail.end).appendTo($remote);
+                const relation = ({exact: t('Même créneau', 'Same slot'), overlap: t('Chevauchement', 'Overlap'), different: t('Créneau différent', 'Different slot')})[detail.relation];
+                if (relation) $('<div>', {class: 'small text-muted'}).text(relation).appendTo($remote);
+            }
             if (row.can_check) {
                 $('<button>', { type: 'button', class: 'btn btn-sm btn-outline-secondary held-check mt-1' })
                     .text(t('Vérifier en lecture seule', 'Verify read-only')).attr('data-journal-id', row.id).appendTo($remote);
             } else {
                 $('<div>', { class: 'small text-muted' }).text(t('Lecture distante non autorisée pour cette ligne', 'Remote read not permitted for this row')).appendTo($remote);
             }
-            $tr.append($identity, $local, $remote, $('<td>', { class: 'small' }).text(recommendation(row.classification))).appendTo($rows);
+            $tr.append($identity, $local, $remote, $('<td>', { class: 'small' }).append(
+                $('<div>', {class: 'fw-semibold'}).text(planLabel(planCode(row))),
+                $('<div>', {class: 'text-muted mt-1'}).text(recommendation(row.classification)))).appendTo($rows);
         }
         $('#held-review-page').text(audit.page + ' / ' + audit.pages);
+        renderPlan();
         updateControls();
     }
 
     async function readAudit(page = 1) {
         audit = requireSuccess(await App.Http.CaldavSettings.heldInventory($provider.val(), page));
         remoteChecks = new Map();
+        groupProgress = null;
         renderAudit();
     }
 
@@ -149,13 +304,14 @@ App.Pages.CaldavSettings = (function () {
         // Only numeric internal identifiers and categorical evidence are exported.
         // No date, title, notes, UID, ETag, URL, credentials or provider names.
         const report = {
-            version: 1, provider_id: audit.provider_id, total: audit.total, current: audit.current,
+            version: 2, provider_id: audit.provider_id, total: audit.total, current: audit.current,
             historical: audit.historical, page: audit.page, pages: audit.pages,
             rows: audit.rows.map(r => ({
                 id: r.id, appointment_id: r.appointment_id, kind: r.kind, ownership: r.ownership,
                 reason: r.reason, source: r.source, local_type: r.local_type, local_link: r.local_link,
                 local_revision: r.local_revision, remote_baseline: r.remote_baseline,
                 classification: r.classification, remote_check: remoteChecks.get(r.id)?.state || 'unchecked',
+                duplicates: r.duplicates, remote_relation: remoteChecks.get(r.id)?.relation || 'unknown', plan: planCode(r),
             })),
         };
         const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
@@ -211,6 +367,8 @@ App.Pages.CaldavSettings = (function () {
         $('#held-review-prev').prop('disabled', busy || !audit || audit.page <= 1);
         $('#held-review-next').prop('disabled', busy || !audit || audit.page >= audit.pages);
         $('#held-review-export').prop('disabled', busy || !audit);
+        $('#held-review-all').prop('disabled', busy || !audit || !audit.rows.some(r => r.can_check));
+        $('#held-review-stop').prop('hidden', !groupRunning).prop('disabled', !groupRunning || groupStop);
         $('.held-check').prop('disabled', busy);
         $('#baikal-connect').prop('disabled', busy || (!$choices.prop('hidden') && (!choice || choice.writable === false)));
     }
@@ -303,12 +461,14 @@ App.Pages.CaldavSettings = (function () {
         $('#held-review-prev').on('click', () => run(() => readAudit(audit.page - 1)));
         $('#held-review-next').on('click', () => run(() => readAudit(audit.page + 1)));
         $('#held-review-export').on('click', exportAudit);
+        $('#held-review-all').on('click', () => run(verifyPage));
+        $('#held-review-stop').on('click', () => { groupStop = true; updateControls(); });
         $('#held-review-rows').on('click', '.held-check', function () {
             const id = Number($(this).attr('data-journal-id'));
             run(async () => {
-                const result = requireSuccess(await App.Http.CaldavSettings.heldCheck($provider.val(), id));
-                if (result.journal_id !== id) throw new Error(t('Réponse incohérente.', 'Unexpected response.'));
-                remoteChecks.set(id, result.remote);
+                const row = audit.rows.find(r => r.id === id);
+                if (!row?.can_check) return;
+                await checkOne(row);
                 renderAudit();
             });
         });

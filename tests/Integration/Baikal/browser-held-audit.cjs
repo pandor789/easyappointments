@@ -12,8 +12,11 @@ const assert = require('node:assert/strict');
         const page = await browser.newPage({ acceptDownloads: true });
         const errors = [];
         const unexpectedWrites = [];
+        let groupedReads = 0;
+        let grouped = false;
         page.on('pageerror', e => errors.push(e.message));
         page.on('request', r => {
+            if (grouped && r.method() === 'POST' && /\/held_check(?:[/?]|$)/.test(r.url())) ++groupedReads;
             if (r.method() === 'POST' && /\/caldav\/(sync|connect|disable)/.test(r.url())) unexpectedWrites.push(r.url());
         });
         const base = 'http://127.0.0.1:8082/index.php/';
@@ -33,8 +36,11 @@ const assert = require('node:assert/strict');
         assert.equal(inventory.request().method(), 'GET');
         assert.equal(inventory.status(), 200);
         const data = await inventory.json();
-        assert.equal(data.total, 3);
-        assert.equal(data.current, 2);
+        assert.equal(data.total, 25);
+        assert.equal(data.current, 24);
+        const original = data.rows.find(r => r.id === id);
+        assert.equal(original.duplicates.projection_exact, 1);
+        assert.equal(original.duplicates.other_same_slot, 1);
         const button = page.locator('.held-check[data-journal-id="' + id + '"]');
         await button.waitFor({state:'visible'});
         const [check] = await Promise.all([
@@ -43,8 +49,19 @@ const assert = require('node:assert/strict');
         ]);
         assert.equal(check.request().method(), 'POST');
         assert.equal(check.status(), 200);
-        assert.equal((await check.json()).remote.state, 'same_revision');
+        const firstCheck = (await check.json()).remote;
+        assert.equal(firstCheck.state, 'same_revision');
+        assert.equal(firstCheck.plan, 'review_duplicate_projection');
         await page.waitForFunction(() => /Same known revision|Même révision connue/.test(document.querySelector('#held-review-rows').textContent));
+        // Every eligible row is read from the same authorized provider using
+        // a single user action. The 25th, historical row is deliberately skipped.
+        grouped = true;
+        await page.locator('#held-review-all').click();
+        await page.waitForFunction(() => /Grouped read completed|Lecture groupée terminée/.test(document.querySelector('#held-review-progress-text').textContent) &&
+            document.querySelector('#held-review-progress-bar').value === 24, null, {timeout: 120000});
+        await page.locator('#held-review-export').waitFor({state:'visible'});
+        assert.equal(groupedReads, 24);
+        assert(/24/.test(await page.locator('#held-review-plan-summary').textContent()));
         const [download] = await Promise.all([
             page.waitForEvent('download'),
             page.locator('#held-review-export').click(),
@@ -53,11 +70,18 @@ const assert = require('node:assert/strict');
         for await (const chunk of await download.createReadStream()) chunks.push(chunk);
         const exported = Buffer.concat(chunks).toString('utf8');
         const report = JSON.parse(exported);
-        assert.equal(report.rows.find(r => r.id === id).remote_check, 'same_revision');
+        const exportedOriginal = report.rows.find(r => r.id === id);
+        assert.equal(report.version, 2);
+        assert.equal(exportedOriginal.remote_check, 'same_revision');
+        assert.equal(exportedOriginal.plan, 'review_duplicate_projection');
+        assert.equal(exportedOriginal.duplicates.projection_exact, 1);
+        assert.equal(exportedOriginal.duplicates.other_same_slot, 1);
+        assert.equal(report.rows.filter(r => r.remote_check === 'not_found').length, 22);
+        assert.equal(report.rows.filter(r => r.remote_check === 'unchecked').length, 1);
         assert(!/local_start|remote_etag|calendar\.ics|disposable-password|start_datetime|remote_start|source_key/.test(exported));
         assert.deepEqual(unexpectedWrites, []);
         assert.deepEqual(errors, []);
-        console.log('PASS: Chrome held-audit inventory, explicit comparison and privacy-preserving JSON export');
+        console.log('PASS: Chrome grouped audit of 24 eligible rows, historical source skipped, duplicate plan and redacted JSON export');
     } finally {
         await browser.close();
     }

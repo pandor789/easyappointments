@@ -78,7 +78,7 @@
                     <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start">
                         <div>
                             <h5 id="held-review-heading" class="mb-1"><?= $t('Audit et régularisation des correspondances', 'Mapping audit and reconciliation') ?></h5>
-                            <p class="text-muted mb-2"><?= $t('Inventaire local, comparaison distante sur demande et propositions de traitement. Aucune modification ni suppression.', 'Local inventory, remote comparison on request and proposed next steps. No changes or deletions.') ?></p>
+                            <p class="text-muted mb-2"><?= $t('Inventaire local, vérification groupée, détection des doublons et prévisualisation. Aucune modification ni suppression.', 'Local inventory, grouped checks, duplicate detection and plan preview. No changes or deletions.') ?></p>
                         </div>
                         <button id="held-review-load" type="button" class="btn btn-outline-primary" disabled>
                             <i class="fas fa-search me-2"></i><?= $t('Auditer les correspondances', 'Audit mappings') ?>
@@ -87,12 +87,30 @@
                     <div id="held-review-results" hidden>
                         <div id="held-review-summary" class="small fw-semibold my-3" role="status" aria-live="polite"></div>
                         <p class="small text-muted"><?= $t('La révision Baïkal est comparée à la dernière révision connue. Une correspondance inchangée ne constitue pas une autorisation de nettoyage. Les anciennes sources ne sont jamais contactées.', 'The Baikal revision is compared with the last known revision. An unchanged mapping is not permission to clean up. Historical sources are never contacted.') ?></p>
+                        <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                            <button id="held-review-all" type="button" class="btn btn-primary" disabled>
+                                <i class="fas fa-search me-2"></i><?= $t('Vérifier toutes les lignes de cette page', 'Verify all rows on this page') ?>
+                            </button>
+                            <button id="held-review-stop" type="button" class="btn btn-outline-secondary" hidden>
+                                <?= $t('Arrêter après la lecture en cours', 'Stop after the current read') ?>
+                            </button>
+                        </div>
+                        <div id="held-review-progress" class="mb-3" role="status" aria-live="polite" hidden>
+                            <progress id="held-review-progress-bar" class="w-100" max="1" value="0"></progress>
+                            <div id="held-review-progress-text" class="small text-muted"></div>
+                        </div>
+                        <div class="border rounded p-3 mb-3 bg-light bg-opacity-10">
+                            <h6><?= $t('Prévisualisation du plan de régularisation', 'Reconciliation plan preview') ?></h6>
+                            <p id="held-review-plan-summary" class="small mb-2" role="status" aria-live="polite"></p>
+                            <ul id="held-review-plan-groups" class="small mb-2"></ul>
+                            <p class="small text-muted mb-0"><?= $t('Il s’agit uniquement de propositions à partir d’un instantané de lecture. Aucune action n’est exécutable ici. Les doublons sont comptés par correspondance, pas comme un nombre d’événements à supprimer.', 'These are proposals from a read-only snapshot. No action can be executed here. Duplicates are counted by mapping, not as events to delete.') ?></p>
+                        </div>
                         <div class="table-responsive">
                             <table class="table table-sm align-middle">
                                 <thead>
                                     <tr>
                                         <th scope="col"><?= $t('Correspondance', 'Mapping') ?></th>
-                                        <th scope="col"><?= $t('Situation locale', 'Local evidence') ?></th>
+                                        <th scope="col"><?= $t('Situation locale et doublons', 'Local evidence and duplicates') ?></th>
                                         <th scope="col"><?= $t('Vérification Baïkal', 'Baikal check') ?></th>
                                         <th scope="col"><?= $t('Traitement recommandé', 'Proposed handling') ?></th>
                                     </tr>

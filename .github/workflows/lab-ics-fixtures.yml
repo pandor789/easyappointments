@@ -5,6 +5,7 @@ on:
     branches:
       - lab/calendar-core-v1
       - lab/calendar-review-v1
+      - lab/calendar-review-batch-v1
 permissions:
   contents: read
 jobs:

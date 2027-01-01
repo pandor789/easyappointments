@@ -403,7 +403,8 @@ class Baikal_acceptance extends EA_Controller
             $this->remote->get($href)->getHeaderLine('ETag') === $etag &&
             $this->remote->get('unknown-old-delete.ics')->getHeaderLine('ETag') === $unknownTag,
             'Migration altered a historical DAV resource or lost provenance.');
-        $this->checkBusy($uid, $block['start_datetime'], $block['end_datetime']);
+        $projected = $this->checkBusy($uid, $block['start_datetime'], $block['end_datetime']);
+        $coincident = $this->unavailabilities_model->save(array_replace($block, ['notes' => 'Independent coincident restriction']));
         // Verify the exact administrative HTTP audit against real DAV, including
         // old sources, not-found/changed revision and failure read-only behavior.
         $oldSource = str_repeat('a', 64);
@@ -412,6 +413,22 @@ class Baikal_acceptance extends EA_Controller
             'uid' => 'historical-url-not-to-contact', 'ownership' => 'legacy', 'state' => 'held',
             'reason' => 'unverified_legacy_record_type', 'updated_at' => gmdate('Y-m-d H:i:s'),
         ]), 'Could not seed historical source.');
+        // Chromium exercises a full group of 24 current mappings, mirroring the
+        // actual LAB's row count, plus a historical source which must never be read.
+        $bulkIds = [];
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            for ($n = 0; $n < 22; ++$n) {
+                $aid = 990000 + $n;
+                $bulkIds[] = $aid;
+                $this->verify($this->db->insert('caldav_journal', [
+                    'provider_id' => $pid, 'source_key' => Caldav_journal::source($provider['settings']),
+                    'appointment_id' => $aid, 'uid' => 'bulk-disposable-not-found-' . $n,
+                    'ownership' => 'legacy', 'state' => 'held',
+                    'reason' => 'unverified_legacy_record_type', 'updated_at' => gmdate('Y-m-d H:i:s'),
+                ]), 'Could not seed grouped audit fixture.');
+            }
+        }
+        $count = 2 + count($bulkIds);
         $snapshot = fn() => [
             $this->db->order_by('id')->get('caldav_journal')->result_array(),
             $this->db->order_by('id')->get('appointments')->result_array(),
@@ -424,17 +441,21 @@ class Baikal_acceptance extends EA_Controller
         $raw = (string) $response->getBody();
         $audit = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
         $this->verify($response->getStatusCode() === 200 && $audit['success'] &&
-            $audit['current'] === 2 && $audit['historical'] === 1 && $audit['total'] === 3 &&
+            $audit['current'] === $count && $audit['historical'] === 1 && $audit['total'] === $count + 1 &&
             !str_contains($raw, $uid) && !str_contains($raw, $etag) && !str_contains($raw, self::PASSWORD) &&
             !str_contains($raw, 'Internal restriction') && !str_contains($raw, self::URL),
             'Read-only inventory failed, counts incorrect, or sensitive details disclosed.');
         $entries = array_column($audit['rows'], null, 'appointment_id');
         $this->verify($entries[$id]['classification'] === 'detached_internal' &&
             $entries[999999]['classification'] === 'missing_local' &&
-            !$entries[999998]['can_check'], 'Audit classified legacy entries unsafely.');
+            !$entries[999998]['can_check'] && $entries[999998]['duplicates']['scope'] === 'not_checked' &&
+            $entries[$id]['duplicates']['projection_exact'] === 1 && $entries[$id]['duplicates']['other_same_slot'] === 1 &&
+            $entries[$id]['duplicates']['unverified_linked'] === 0 && $entries[$id]['plan'] === 'verify_remote',
+            'Audit classification or exact-UID/coincident-slot distinction failed.');
         $result = $post('caldav_settings/held_check', ['provider_id' => $pid, 'journal_id' => $entries[$id]['id']]);
         $this->verify($result['remote']['state'] === 'same_revision' &&
-            $result['remote']['start'] === $block['start_datetime'], 'Exact remote revision comparison failed.');
+            $result['remote']['start'] === $block['start_datetime'] && $result['remote']['relation'] === 'exact' &&
+            $result['remote']['plan'] === 'review_duplicate_projection', 'Exact remote revision comparison or duplicate plan failed.');
         if (getenv('EA_BROWSER_TEST') === '1') {
             passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-held-audit.cjs') .
                 ' ' . (int) $entries[$id]['id'], $exit);
@@ -449,18 +470,32 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($rejected && $snapshot() === $before &&
             $this->remote->get($href)->getHeaderLine('ETag') === $etag,
             'Audit altered DB or remote state, or checked a historical collection.');
+        // A linked local row without matching clean journal provenance must never be a proven duplicate.
+        $projectedState = Caldav_journal::row($provider, (int) $projected['id']);
+        $this->db->update('caldav_journal', ['local_hash' => str_repeat('b', 64)], ['id' => $projectedState['id']]);
+        $altered = $snapshot();
+        $alteredAudit = array_column(Caldav_held_review::inventory($provider)['rows'], null, 'appointment_id');
+        $this->verify($alteredAudit[$id]['duplicates']['projection_exact'] === 0 &&
+            $alteredAudit[$id]['duplicates']['unverified_linked'] === 1 &&
+            Caldav_held_review::checkRemote($provider, $entries[$id]['id'])['plan'] === 'preserve_ambiguous' &&
+            $altered === $snapshot(), 'Unverified same-UID link was considered a proven duplicate or changed by the audit.');
+        $this->db->update('caldav_journal', ['local_hash' => $projectedState['local_hash']], ['id' => $projectedState['id']]);
+        if ($bulkIds) $this->db->where_in('appointment_id', $bulkIds)->delete('caldav_journal'); // disposable fixture only
+        $this->unavailabilities_model->delete($coincident); // disposable fixture only
         $this->move($href, $block['start_datetime'], $this->day(1, '11:15:00'));
         $changed = $snapshot();
-        $this->verify(Caldav_held_review::checkRemote($provider, $entries[$id]['id'])['state'] === 'changed_revision' &&
-            $changed === $snapshot(), 'Remote change was not reported read-only.');
+        $changedResult = Caldav_held_review::checkRemote($provider, $entries[$id]['id']);
+        $this->verify($changedResult['state'] === 'changed_revision' && $changedResult['relation'] === 'overlap' &&
+            $changedResult['plan'] === 'preserve_remote_changed' && $changed === $snapshot(), 'Remote change was not reported read-only.');
         $offlineProvider = $provider;
         $offlineProvider['settings']['caldav_password'] = 'incorrect-disposable-password';
         $this->verify(Caldav_held_review::checkRemote($offlineProvider, $entries[$id]['id'])['state'] === 'unverified' &&
             $changed === $snapshot(), 'Remote read error modified state or reported a false match.');
-        $this->passed('Held audit: authenticated redacted inventory, exact current-revision comparison, historical source refusal, changed/error checks and zero DB/DAV changes');
+        $this->passed('Held audit: proven duplicate projection, independent coincident slot, unverified linked control, plan preview and zero DB/DAV changes');
         $this->remove($href); // External client removes its copy in disposable fixture only.
         $afterRemove = $snapshot();
-        $this->verify(Caldav_held_review::checkRemote($provider, $entries[$id]['id'])['state'] === 'not_found' &&
+        $missingResult = Caldav_held_review::checkRemote($provider, $entries[$id]['id']);
+        $this->verify($missingResult['state'] === 'not_found' && $missingResult['plan'] === 'preserve_remote_not_found' &&
             $snapshot() === $afterRemove, 'Missing resource check modified state or reported a false revision.');
         $this->remove('unknown-old-delete.ics');
         $this->sync();
