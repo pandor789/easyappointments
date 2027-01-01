@@ -798,7 +798,11 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
     .rdv-audit-line[data-mode=missing], #rdv-waiver { background:#fff5e0; color:#713c02; }
     #rdv-waiver, #rdv-fix { padding: .8rem 1rem; margin:.75rem 0; border-radius:.75rem; }
     #rdv-waiver { cursor:pointer; display:flex; align-items:start; gap:.65rem; }
-    #rdv-waiver .form-check-input { flex:none; }
+    #rdv-waiver .form-check-input, #rdv-ack { flex:none; }
+    #rdv-exception { display:flex; gap:.65rem; align-items:start; padding:.85rem 1rem; margin:.8rem 0; color:#7a261b; border:1px solid #e8b3ab; border-radius:.75rem; background:#fff3f1; cursor:pointer; }
+    #rdv-review [hidden] { display:none !important; }
+    #rdv-mode { max-width:100%; }
+    .rdv-audit-line[data-mode=local] { background:#fff3f1; }
     #rdv-fix { background:#ebf4ff; }
     #rdv-mail { font-weight:600; }
     #rdv-review::backdrop { background:#0a1f3a77; }

@@ -216,6 +216,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!dialog) return;
     const input = el('confirm'), apply = el('apply'), include = el('include'), scope = el('scope');
     let fix = null, loading = false, owner = '', serial = 0;
+    const mode = el('mode'), ack = el('ack');
     const problems = {
         google:t('Lien Google actif. Vérifiez le compte Google.','Check the Google calendar link.'),
         customer:t('Fiche client introuvable ou rôle incorrect. Vérifiez les clients.','Customer missing or invalid. Review customers.'),
@@ -232,6 +233,7 @@ document.addEventListener('DOMContentLoaded', () => {
         relink:t('Lien local suspendu ou incomplet. Vérification possible.','Local link missing or suspended. Verification available.'),
     };
     const mail = {
+        excluded:t('Hors de la sélection','Outside selected scope'),
         notify:t('Annulation par e-mail','Cancellation email'),
         past:t('Déjà commencé · aucun envoi','Already started · no mail'),
         disabled:t('Notifications client désactivées','Customer notifications disabled'),
@@ -244,7 +246,8 @@ document.addEventListener('DOMContentLoaded', () => {
         el('dismiss').disabled = clearing;
         const blocked = !plan?.batch || Boolean(plan?.reason) || Boolean(fix);
         el('check').hidden = apply.hidden = blocked;
-        apply.disabled = busy || blocked || plan?.includeMissing !== include.checked || input.value !== plan?.phrase;
+        mode.disabled = ack.disabled = busy || Boolean(fix);
+        apply.disabled = busy || blocked || plan?.mode !== mode.value || (mode.value!=='standard' && !ack.checked) || plan?.includeMissing !== include.checked || input.value !== plan?.phrase;
         include.disabled = busy || Boolean(fix);
         input.disabled = busy;
         scope.disabled = busy || Boolean(fix);
@@ -253,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('fix').hidden = !fix;
         el('audit').querySelectorAll('button').forEach(b=>b.disabled=busy||Boolean(fix));
     };
-    const resetCode = () => { input.value=''; el('fix-input').value=''; fix=null; };
+    const resetCode = () => { ack.checked=false; input.value=''; el('fix-input').value=''; fix=null; };
     const renderRows = () => {
         const box = el('audit');
         box.replaceChildren();
@@ -262,16 +265,17 @@ document.addEventListener('DOMContentLoaded', () => {
         matches.sort((a,b)=>Number(lacks(b))-Number(lacks(a)) || Number(!!b.problem)-Number(!!a.problem));
         for (const r of matches) {
             const line = node('div','rdv-audit-line');
-            line.dataset.mode = r.problem ? 'kept' : lacks(r) ? 'missing' : 'regular';
+            line.dataset.mode = r.problem ? (r.selected?'local':'kept') : lacks(r) ? 'missing' : 'regular';
             line.dataset.appointment = r.id;
             line.append(node('strong','','#'+r.id+' · '+(r.client || t('Fiche à vérifier','Review record'))+
                 ' · '+date(r.start)+' '+clock(r.start)+' – '+(date(r.end)===date(r.start)?'':date(r.end)+' ')+clock(r.end)));
-            const choice = r.selected ? t('Supprimer','Delete') : t('Conserver','Keep');
+            const choice = r.selected ? (r.problem?t('Supprimer dans le LAB uniquement','Remove in LAB only'):t('Supprimer','Delete')) : t('Conserver','Keep');
             let detail = r.problem ? problems[r.problem] : mail[r.mail];
+            if (r.problem && r.mail!=='protected') detail += ' · '+mail[r.mail];
             if (lacks(r) && r.selected) detail += t(' · aucun envoi',' · no email');
             if (r.mirror) detail += t(' · copie Baïkal à retirer',' · remove Baikal copy');
             line.append(node('small','',choice+' · '+detail));
-            if (r.problem==='relink' && root.dataset.edit==='1') {
+            if (plan.mode==='standard' && r.problem==='relink' && root.dataset.edit==='1') {
                 const b=node('button','btn btn-sm btn-outline-primary',t('Régulariser','Repair'));
                 b.type='button';
                 b.onclick=()=>{
@@ -300,9 +304,13 @@ document.addEventListener('DOMContentLoaded', () => {
         el('clear').disabled=true;
         el('progress').textContent=t('Vérification…','Checking…');
         try {
-            const data=await maintenance('preview',{include_missing:include.checked?'1':'0'});
+            const data=await maintenance('preview',{clear_mode:mode.value,include_missing:include.checked?'1':'0'});
             if (key!==serial || owner!==provider.value || revision!==generation || root.hidden || editing) return;
             plan=data.plan;
+            if (plan.mode!==mode.value) throw Error('scope');
+            el('exception').hidden=plan.mode==='standard' || !plan.batch || !!plan.reason;
+            el('ack-text').textContent=t('Je confirme la suppression dans le LAB des rendez-vous protégés sélectionnés','I confirm local removal of the selected protected bookings')+
+                ' ('+plan.chosenProtected+'). '+t('Leurs copies externes resteront en place et pourront encore bloquer ces créneaux.','Their external copies will stay in place and may keep these times busy.');
             el('owner').textContent=plan.name+' · n° '+owner+' · '+plan.zoneName;
             el('prior').textContent=plan.prior;
             el('future').textContent=plan.future;
@@ -311,7 +319,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el('waiver').hidden=!plan.missing;
             el('waiver-text').textContent=t('Inclure sans aucun e-mail les rendez-vous futurs sans adresse valide','Include future appointments without valid addresses and send no mail for them')+' ('+plan.missing+'). '+t('Les autres clients restent notifiés.','Other customers still receive their notifications.');
             const stats = t('À supprimer','To delete')+' · '+plan.selectedCount+'    /    '+t('Clients à notifier','Client notices')+' · '+plan.notify+
-                '    /    '+t('Copies Baïkal','Baikal copies')+' · '+plan.mirrors;
+                '    /    '+t('Copies Baïkal à retirer','Baikal copies to remove')+' · '+plan.mirrors;
             const issues={
                 mail_disabled:t('Activez les notifications aux clients pour les adresses valides.','Enable customer notifications for valid addresses.'),
                 google_legacy:t('Compte Google actif. Agenda protégé.','Active Google account. Protected calendar.'),
@@ -350,24 +358,26 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
     scope.onchange=()=>{ if (plan) {input.value='';renderRows();check();} };
+    ack.onchange=check;
+    mode.onchange=()=>{scope.value='all';include.checked=false;preview();};
     include.onchange=preview;
     dialog.oncancel=event=>{ if (clearing || loading) event.preventDefault(); };
     dialog.onclose=()=>{ ++serial; loading=false; plan=null; resetCode(); check(); };
     el('dismiss').onclick=()=>{ if (!clearing && !loading) dialog.close(); };
     el('clear').onclick=()=>{
         if (!provider.value || clearing || loading || dialog.open || editing) return;
-        clearTimeout(pending); owner=provider.value; include.checked=false; scope.value='all'; announce(); preview();
+        clearTimeout(pending); owner=provider.value; mode.value='standard'; include.checked=false; scope.value='all'; announce(); preview();
     };
     apply.onclick=async()=>{
         if (apply.disabled || clearing || loading || !plan || !dialog.open || provider.value!==owner || fix) return;
-        const total=plan.selectedCount, confirmation=input.value, silentMode=include.checked;
+        const total=plan.selectedCount, confirmation=input.value, silentMode=include.checked, requestMode=mode.value, consent=ack.checked;
         let done=0, queued=0, silent=0, message;
         clearing=true; check();
         try {
             while (plan.batch && !plan.reason && owner===provider.value && plan.phrase===confirmation) {
                 el('progress').textContent=t('Traitement en cours','Processing')+' · '+done+' / '+total;
                 const r=await maintenance('execute',{fingerprint:plan.fingerprint,confirmation,
-                    include_missing:silentMode?'1':'0',ack_missing:silentMode?'1':'0'});
+                    clear_mode:requestMode,ack_protected:consent?'1':'0',include_missing:silentMode?'1':'0',ack_missing:silentMode?'1':'0'});
                 if (r.processed!==plan.batch || r.processed+done>total) throw Error('stale');
                 done+=r.processed; queued+=r.queued; silent+=r.silent; plan=r.plan;
             }
@@ -375,7 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
             message=t('Rendez-vous supprimés','Appointments deleted')+' · '+done+'   —   '+
                 t('Annulations en file d’envoi','Cancellations queued')+' · '+queued+'   —   '+
                 t('Sans e-mail par exception','Skipped by exception')+' · '+silent+'   —   '+
-                t('Protégés','Protected')+' · '+plan.blocked;
+                t('Protégés conservés','Protected and kept')+' · '+plan.blocked;
         } catch {
             message=t('Traitement interrompu. Suppressions confirmées','Processing stopped. Confirmed deletions')+' · '+done+' / '+total+
                 t('. Vérifiez la liste avant de réessayer.','. Review the list before retrying.');

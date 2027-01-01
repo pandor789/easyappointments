@@ -12,8 +12,11 @@ final class Agenda_cleanup
     }
 
     /** Caller holds the calendar advisory lock for writes. Only eligible IDs enter the batch. */
-    public static function plan(array $provider, bool $includeMissing = false): array
+    public static function plan(array $provider, bool $includeMissing = false, string $mode = 'standard'): array
     {
+        if (!in_array($mode, ['standard', 'protected', 'all'], true)) {
+            throw new InvalidArgumentException('Choose a valid calendar scope.');
+        }
         $app = get_instance();
         $db = $app->db;
         $id = (int) $provider['id'];
@@ -49,10 +52,10 @@ final class Agenda_cleanup
             }
         }
         $items = $all = $remaining = $details = [];
-        $prior = $future = $blocked = $missing = $mirrors = 0;
+        $prior = $future = $blocked = $missing = $mirrors = $protected = $chosenProtected = 0;
         $name = trim($provider['first_name'].' '.$provider['last_name']);
         $zoneName = $provider['timezone'];
-        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing];
+        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing,$mode];
         foreach ($rows as $a) {
             $aid = (int) $a['id'];
             $journal = $history[$aid] ?? [];
@@ -62,24 +65,34 @@ final class Agenda_cleanup
                 if ($uid && count($claims[$uid] ?? []) > 1) $problem = 'duplicate';
             }
             $later = new DateTimeImmutable($a['start_datetime'],$zone) > $now;
-            $invalid = $later && !filter_var($a['recipient'],FILTER_VALIDATE_EMAIL);
-            $selected = !$problem && (!$invalid || $includeMissing);
+            $eligible = match ($mode) {
+                'all' => true,
+                'protected' => $problem !== null,
+                default => $problem === null,
+            };
+            $customerOK = (int)$a['customer_role']===(int)$role;
+            $invalid = $later && (!$customerOK || !filter_var($a['recipient'],FILTER_VALIDATE_EMAIL));
+            $selected = $eligible && (!$invalid || $includeMissing);
+            if ($problem) {
+                ++$protected;
+                if ($selected) ++$chosenProtected;
+                else ++$blocked;
+            }
             $all[$aid] = self::digest([$a,$journal,$problem,$later,$selected]);
             $mail = 'past';
-            if ($problem) {
-                ++$blocked;
-                $mail = 'protected';
+            if (!$eligible) {
+                $mail = $problem ? 'protected' : 'excluded';
             } elseif ($later) {
                 ++$future;
                 $mail = $emailOn ? 'notify' : 'disabled';
                 if ($invalid) {
                     ++$missing;
-                    $mail = trim((string)$a['recipient']) === '' ? 'absent' : 'invalid';
+                    $mail = (!$customerOK || trim((string)$a['recipient']) === '') ? 'absent' : 'invalid';
                 }
             } else {
                 ++$prior;
             }
-            $mirror = $selected && !empty($a['id_caldav_calendar']);
+            $mirror = !$problem && $selected && !empty($a['id_caldav_calendar']);
             if ($mirror) ++$mirrors;
             $details[] = ['id'=>$aid,'start'=>$a['start_datetime'],'end'=>$a['end_datetime'],
                 'client'=>(int)$a['customer_role']===(int)$role ? trim($a['client_first'].' '.$a['client_last']) : '',
@@ -88,16 +101,20 @@ final class Agenda_cleanup
                 $remaining[$aid] = $all[$aid];
                 continue;
             }
-            $items[] = ['id'=>$aid,'future'=>$later,'silent'=>$invalid,'recipient'=>hash('sha256',(string)$a['recipient'])];
+            $items[] = ['id'=>$aid,'localOnly'=>$mode!=='standard' && !$mirror,'future'=>$later,'silent'=>$invalid,'recipient'=>hash('sha256',(string)$a['recipient'])];
         }
         $notify = $future - $missing;
         $selectedCount = $prior + $notify + ($includeMissing ? $missing : 0);
-        $reason = $google ? 'google_legacy' : ($notify && !$emailOn ? 'mail_disabled' :
+        $reason = $mode==='standard' && $google ? 'google_legacy' : ($notify && !$emailOn ? 'mail_disabled' :
             (!$selectedCount && $missing ? 'missing_email' : null));
-        $phrase = 'VIDER ' . $id . ($includeMissing ? ' SANS EMAIL' : '');
+        $phrase = match ($mode) {
+            'all' => 'VIDER TOUT ',
+            'protected' => 'SUPPRIMER PROTEGES ',
+            default => 'VIDER ',
+        } . $id . ($includeMissing ? ' SANS EMAIL' : '');
         $fingerprint = self::digest([$context,$all]);
         $next = self::digest([$context,$remaining]);
-        return compact('items','fingerprint','next','name','blocked','future','prior','missing','reason','phrase','dav',
+        return compact('mode','protected','chosenProtected','items','fingerprint','next','name','blocked','future','prior','missing','reason','phrase','dav',
             'includeMissing','selectedCount','notify','details','mirrors','zoneName');
     }
 
@@ -182,6 +199,39 @@ final class Agenda_cleanup
         }
     }
 
+    /** Already under the agenda lock and in the current batch transaction. No calendar transport. */
+    private static function removeLocal(array $provider, array $item): void
+    {
+        $app = get_instance();
+        $db = $app->db;
+        $id = $item['id'];
+        $key = ['id'=>$id, 'id_users_provider'=>(int)$provider['id'], 'is_unavailability'=>0];
+        $booking = $db->get_where('appointments',$key)->row_array();
+        if (!$booking) throw new RuntimeException('Local appointment no longer available.');
+        // Stop queued writes on every historical source for this exact appointment, including old transfers.
+        if (!$db->where('appointment_id',$id)->update('caldav_journal',[
+            'state'=>'held','action'=>null,'retry_at'=>null,'reason'=>'local_only_cancelled',
+            'updated_at'=>gmdate('Y-m-d H:i:s')])) {
+            throw new RuntimeException('Cannot retire calendar operations.');
+        }
+        if ($item['future'] && !$item['silent']) {
+            Appointment_notification_outbox::localCancellation($booking,$item['recipient']);
+        } else {
+            if (!$db->where('appointment_id',$id)->where('kind','save')->where_in('state',['waiting','verified'])
+                ->update('appointment_notification_outbox',['state'=>'superseded','verified_at'=>null,
+                    'snapshot'=>null,'updated_at'=>gmdate('Y-m-d H:i:s')])) {
+                throw new RuntimeException('Cannot retire obsolete confirmation.');
+            }
+        }
+        if (!$db->delete('appointments',$key) || $db->affected_rows()!==1) {
+            throw new RuntimeException('Local cancellation failed.');
+        }
+        if (!$db->insert('mail_attempts',['appointment_id'=>$id,'kind'=>'local_delete','audience'=>'admin',
+                'staff_id'=>(int)session('user_id'),'state'=>'local_only','created_at'=>gmdate('Y-m-d H:i:s')])) {
+            throw new RuntimeException('Cannot record local cancellation.');
+        }
+    }
+
     public static function apply(array $provider, array $plan): array
     {
         self::validateTicket($plan);
@@ -192,15 +242,17 @@ final class Agenda_cleanup
             $queued = $silent = 0;
             foreach ($plan['items'] as $item) {
                 $appointmentId = $item['id'];
+                $localOnly = $item['localOnly'];
+                if ($localOnly) self::removeLocal($provider,$item);
                 if ($item['future'] && !$item['silent']) {
-                    Appointment_notification_outbox::withIntent('delete', true, '',
+                    if (!$localOnly) Appointment_notification_outbox::withIntent('delete', true, '',
                         fn() => $app->appointments_model->delete($appointmentId), $item['recipient']);
                     $job = $db->get_where('appointment_notification_outbox',
                         ['appointment_id'=>$appointmentId,'kind'=>'delete','state'=>'waiting'])->row_array();
                     if (!$job) throw new RuntimeException('Missing cancellation notification.');
                     ++$queued;
                 } else {
-                    $app->appointments_model->delete($appointmentId);
+                    if (!$localOnly) $app->appointments_model->delete($appointmentId);
                     if ($item['silent']) {
                         // Only the specifically confirmed missing/invalid recipients. No staff mail either.
                         if (!$plan['includeMissing'] || !$db->insert('mail_attempts', [
@@ -211,14 +263,14 @@ final class Agenda_cleanup
                         ++$silent;
                     }
                 }
-                if ($plan['dav'] && !$db->where('appointment_id',$appointmentId)
+                if (!$localOnly && $plan['dav'] && !$db->where('appointment_id',$appointmentId)
                     ->where('provider_id',(int)$provider['id'])->where('source_key',Caldav_journal::source($provider['settings']))
                     ->where('action','delete')->where('state','pending')->where('ownership','owned')
                     ->update('caldav_journal',['action'=>'bulk_delete'])) {
                     throw new RuntimeException('Calendar intent could not be scoped.');
                 }
             }
-            $next = self::plan($provider,$plan['includeMissing']);
+            $next = self::plan($provider,$plan['includeMissing'],$plan['mode']);
             if (!hash_equals($plan['next'],$next['fingerprint']) || !$db->trans_status() || !$db->trans_commit()) {
                 throw new RuntimeException('Agenda changed during processing.');
             }

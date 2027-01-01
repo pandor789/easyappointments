@@ -69,7 +69,9 @@ final class Data_maintenance extends EA_Controller
         $reason = null;
         if ($kind === 'calendar') {
             if (cannot('view', PRIV_APPOINTMENTS)) throw new RuntimeException('Forbidden');
-            return Agenda_cleanup::plan($this->provider($id),$this->input->post('include_missing') === '1');
+            $mode = $this->input->post('clear_mode') ?? 'standard';
+            if (!is_string($mode)) throw new InvalidArgumentException('Invalid scope.');
+            return Agenda_cleanup::plan($this->provider($id),$this->input->post('include_missing') === '1',$mode);
         } elseif ($kind === 'customers') {
             // No FK cascades, and cancellation emails must have finished before deleting identities.
             $customers = $this->customers_model->get(null, null, null, 'id ASC');
@@ -150,7 +152,8 @@ final class Data_maintenance extends EA_Controller
             Caldav_journal::lock();
             try {
                 $plan = $this->plan($kind, $id);
-                if (($kind==='calendar' && $plan['includeMissing'] && $this->input->post('ack_missing') !== '1') ||
+                if (($kind==='calendar' && $plan['mode']!=='standard' && $this->input->post('ack_protected')!=='1') ||
+                    ($kind==='calendar' && $plan['includeMissing'] && $this->input->post('ack_missing') !== '1') ||
                     $plan['reason'] || !$plan['items'] || request('confirmation') !== $plan['phrase'] ||
                     !hash_equals($plan['fingerprint'], (string) request('fingerprint'))) {
                     throw new RuntimeException('Preview changed or confirmation is invalid. No action performed.');

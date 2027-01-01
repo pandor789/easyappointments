@@ -1657,8 +1657,73 @@ class Baikal_acceptance extends EA_Controller
             in_array('eligible@example.org',array_column($msg['To'],'Address'),true)))===1 &&
             $this->db->where_in('appointment_id',[$a,$b])->where('state','accepted')->count_all_results('mail_attempts')===0,
             'Incorrect SMTP recipients after an exception.');
-        $this->db->delete('appointments',['id'=>$none]);
         $this->passed('Mixed batch: missing and invalid addresses waived explicitly, valid recipient gets one message, protected appointment retained');
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $specialPlan=fn($mode,$missing='0')=>$post('data_maintenance/preview',$bulk+[
+            'clear_mode'=>$mode,'include_missing'=>$missing])['plan'];
+        $consent=fn($plan)=>$bulk+['clear_mode'=>$plan['mode'],'include_missing'=>$plan['includeMissing']?'1':'0',
+            'confirmation'=>$plan['phrase'],'fingerprint'=>$plan['fingerprint'],'ack_protected'=>'1','ack_missing'=>'1'];
+        // Model a pending unverified mapping with a real, unrelated DAV resource.
+        $this->put('untrusted-fixture.ics',$this->calendar('untrusted-fixture',$this->day(32,'10:00:00'),$this->day(32,'10:30:00')));
+        $etag=$this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag');
+        $this->db->update('appointments',['owavi_local_restore'=>0],['id'=>$none]);
+        $this->db->insert('caldav_journal',[
+            'provider_id'=>$pid, 'source_key'=>Caldav_journal::source($this->provider['settings']),
+            'appointment_id'=>$none,'uid'=>'untrusted-fixture','record_kind'=>'appointment','ownership'=>'legacy',
+            'state'=>'pending','action'=>'delete','updated_at'=>gmdate('Y-m-d H:i:s')]);
+        $missingId=$newLocal('5','');
+        $this->db->update('appointments',['id_caldav_calendar'=>'untrusted-fixture-2'],['id'=>$missingId]);
+        $spare=$newLocal('6','spare@example.org');
+        $protectedPlan=$specialPlan('protected','1');
+        $this->verify($protectedPlan['selectedCount']===2 && $protectedPlan['chosenProtected']===2 &&
+            $protectedPlan['notify']===1 && $protectedPlan['mirrors']===0 &&
+            array_column($protectedPlan['details'],'problem','id')[$none]==='unverified',
+            'Protected scope selected regular bookings or requested a remote deletion.');
+        foreach ([['ack_protected'=>'0'],['ack_missing'=>'0'],['clear_mode'=>'all'],['confirmation'=>'VIDER '.$pid]] as $change) {
+            $r=($this->guardedPost)('data_maintenance/execute',array_replace($consent($protectedPlan),$change));
+            $this->verify($r->getStatusCode()>=400 && $this->appointments_model->find($none) &&
+                $this->appointments_model->find($missingId),'Scope could be widened or consent bypassed.');
+        }
+        $r=$post('data_maintenance/execute',$consent($protectedPlan));
+        $retired=Caldav_journal::row($this->provider,$none);
+        $this->verify($r['processed']===2 && $r['queued']===1 && $r['silent']===1 &&
+            $retired['reason']==='local_only_cancelled' && $retired['state']==='held' && $retired['action']===null &&
+            !$job($missingId) && $this->appointments_model->find($spare),'Protected cancellation leaked a calendar intent.');
+        $this->sync();
+        $this->verify(count($this->busy('untrusted-fixture'))===1 &&
+            $this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag')===$etag,'Unverified remote event was altered.');
+        Appointment_notification_outbox::process($t+4100);
+        Appointment_notification_outbox::process($t+4131);
+        $this->verify($job($none)['state']==='sent' && count(array_filter($inbox(),fn($msg)=>
+            in_array('protected@example.org',array_column($msg['To'],'Address'),true)))===1,
+            'Local cancellation was not notified exactly once.');
+        $this->passed('Protected-only mode: scoped consent, retired unsafe pending delete, unchanged real Baikal copy, one customer cancellation');
+        $verified=$this->appointments_model->save(['id_users_provider'=>$pid,
+            'id_users_customer'=>$this->appointments_model->find($spare)['id_users_customer'],'id_services'=>$service['id'],
+            'start_datetime'=>$this->day(33,'14:00:00'),'end_datetime'=>$this->day(33,'14:30:00')]);
+        $this->sync();
+        $verifiedUid=$this->appointments_model->find($verified)['id_caldav_calendar'];
+        $this->db->update('appointments',['start_datetime'=>$this->day(-2,'10:00:00'),'end_datetime'=>$this->day(-2,'10:30:00'),
+            'id_caldav_calendar'=>'older-unverified-link'],['id'=>$spare]);
+        $everything=$specialPlan('all');
+        $this->verify($verifiedUid && $everything['mirrors']===1 && $everything['chosenProtected']===1 &&
+            $everything['prior']===1 && $everything['notify']===1,'All mode did not distinguish trustworthy mirrors.');
+        $cleared=$post('data_maintenance/execute',$consent($everything));
+        $this->verify($cleared['processed']===2 && $cleared['queued']===1 && !$job($spare) &&
+            Caldav_journal::row($this->provider,$verified)['action']==='bulk_delete' && !$this->appointments_model->get(),
+            'Mixed plan left appointments or notified past records.');
+        $this->sync();
+        Appointment_notification_outbox::process($t+4200);
+        Appointment_notification_outbox::process($t+4231);
+        $this->verify(!$this->caldav_sync->get_event_revision($this->provider,$verifiedUid) &&
+            $this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag')===$etag &&
+            $job($verified)['state']==='sent' && count($this->busy('untrusted-fixture'))===1 &&
+            count(array_filter($inbox(),fn($msg)=>in_array('spare@example.org',array_column($msg['To'],'Address'),true)))===1,
+            'Verified removal, cancellation mail or external busy projection failed.');
+        $this->passed('All mode: empty local booking list, verified mirror removed, past protected booking silent, unrelated external calendar event still busy');
+        $this->remove('untrusted-fixture.ics'); // disposable fixture teardown after preservation assertions
+        $this->sync();
     }
 
     private function recoverySetup(): void

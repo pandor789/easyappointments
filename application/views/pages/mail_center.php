@@ -7,6 +7,8 @@ $m = vars('mail_info');
 $smtp = $m['transport'];
 $counts = $m['counts'];
 $labels = [
+    'local_only'=>$t('Action locale · aucun envoi associé à cette ligne','Local action · no mail for this entry'),
+    'local_delete'=>$t('Suppression locale','Local removal'),
     'waived'=>$t('Sans envoi · dérogation confirmée','Explicitly skipped'),
     'customer'=>$t('Client','Customer'), 'provider'=>$t('Prestataire','Provider'),
     'secretary'=>$t('Secrétariat','Secretary'), 'admin'=>'Admin',

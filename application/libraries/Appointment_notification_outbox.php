@@ -37,7 +37,18 @@ class Appointment_notification_outbox
         }
     }
 
+    public static function localCancellation(array $booking, string $recipientHash): void
+    {
+        if (!empty($booking['is_unavailability']) || !$recipientHash) throw new RuntimeException('Invalid cancellation.');
+        self::withIntent('delete',true,'',fn()=>self::persist($booking,'delete',true,'',true),$recipientHash);
+    }
+
     public static function enqueue(array $appointment, string $kind, bool $manage = true, string $reason = ''): void
+    {
+        self::persist($appointment,$kind,$manage,$reason,false);
+    }
+
+    private static function persist(array $appointment, string $kind, bool $manage, string $reason, bool $localOnly): void
     {
         // Imported events and local restrictions never generate customer/provider mail.
         if (!empty($appointment['is_unavailability'])) return;
@@ -55,9 +66,9 @@ class Appointment_notification_outbox
                 return;
             }
             $settings = $db->get_where('user_settings', ['id_users' => $appointment['id_users_provider']])->row_array();
-            $source = empty($appointment['owavi_local_restore']) && filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN) ?
+            $source = !$localOnly && empty($appointment['owavi_local_restore']) && filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN) ?
                 Caldav_journal::source($settings) : null;
-            if (!$source && filter_var($settings['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            if (!$localOnly && !$source && filter_var($settings['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                 return; // Legacy Google-only notification behavior is unchanged.
             }
             // Do not store credentials or customer contact details. Cancellation needs a minimal appointment snapshot.
@@ -68,6 +79,10 @@ class Appointment_notification_outbox
             ])) : null;
             if ($snapshot && !empty(self::$intent['recipientHash'])) {
                 $snapshot['bulk_recipient'] = self::$intent['recipientHash'];
+            }
+            if ($localOnly) {
+                $snapshot['local_only_cancelled'] = true;
+                $snapshot['id_caldav_calendar'] = null;
             }
             $values = [
                 'provider_id' => $appointment['id_users_provider'], 'source_key' => $source, 'revision' => $revision,
@@ -110,6 +125,15 @@ class Appointment_notification_outbox
             if (in_array($row['state'], ['pending', 'conflict'], true)) {
                 return false;
             }
+        }
+        // Explicit local cancellation is complete when the local booking is gone. Check both reads.
+        if ($job['kind']==='delete' && ($appointment['local_only_cancelled']??false) === true) {
+            foreach ($journal as $entry) {
+                if ($entry['state']!=='held' || $entry['action']!==null || $entry['reason']!=='local_only_cancelled') return false;
+            }
+            return !$job['source_key'] && isset($appointment['bulk_recipient']) &&
+                (int)$appointment['id']===$id && (int)$appointment['id_users_provider']===(int)$provider['id'] &&
+                (int)$customer['id_roles']===(int)$CI->customers_model->get_customer_role_id();
         }
         // This worker does not claim verification of the legacy Google integration.
         if (filter_var($provider['settings']['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {

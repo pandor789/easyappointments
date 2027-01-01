@@ -51,13 +51,19 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
     <dialog id="rdv-review" aria-labelledby="rdv-review-title" aria-describedby="rdv-warning">
         <h2 id="rdv-review-title"><?= $t('Vider cet agenda ?','Clear this calendar?') ?></h2>
         <p id="rdv-owner"></p>
+        <label for="rdv-mode" class="fw-semibold"><?= $t('Rendez-vous à supprimer','Bookings to remove') ?></label>
+        <select id="rdv-mode" class="form-select my-2">
+            <option value="standard"><?= $t('Rendez-vous non protégés','Unprotected bookings') ?></option>
+            <option value="protected"><?= $t('Protégés uniquement · suppression locale','Protected only · local removal') ?></option>
+            <option value="all"><?= $t('Tous les rendez-vous, y compris les protégés','All bookings, including protected') ?></option>
+        </select>
         <div class="rdv-summary">
             <div><strong id="rdv-prior"></strong><?= $t('Déjà commencés','Already started') ?></div>
             <div><strong id="rdv-future"></strong><?= $t('À venir','Upcoming') ?></div>
-            <div><strong id="rdv-kept"></strong><?= $t('Protégés','Protected') ?></div>
+            <div><strong id="rdv-kept"></strong><?= $t('Protégés conservés','Protected and kept') ?></div>
         </div>
-        <p id="rdv-warning"><?= $t('Cette action irréversible couvre toutes les pages, même les rendez-vous masqués par les filtres. La synchronisation retirera les copies Baïkal vérifiées, y compris les anciennes. Les filtres ci-dessous changent uniquement l’affichage.',
-            'This irreversible action affects all pages, including filtered appointments. Sync will remove verified Baikal copies of deleted bookings, past and future. Filters only affect the display.') ?></p>
+        <p id="rdv-warning"><?= $t('Action irréversible sur toutes les pages. Les filtres changent uniquement l’affichage. Seules les copies Baïkal vérifiées indiquées dans le détail sont à retirer lors de la synchronisation.',
+            'Irreversible across all pages. Filters only change the display. Only the marked verified Baikal copies are scheduled for removal during sync.') ?></p>
         <div class="rdv-audit-head">
             <label for="rdv-scope"><?= $t('Détail des rendez-vous','Appointment details') ?></label>
             <select id="rdv-scope" class="form-select form-select-sm">
@@ -78,6 +84,10 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
         <label id="rdv-waiver" hidden>
             <input class="form-check-input" type="checkbox" id="rdv-include">
             <span id="rdv-waiver-text"></span>
+        </label>
+        <label id="rdv-exception" hidden>
+            <input id="rdv-ack" type="checkbox" class="form-check-input">
+            <span id="rdv-ack-text"></span>
         </label>
         <p id="rdv-mail" aria-live="polite"></p>
         <div id="rdv-check">

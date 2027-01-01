@@ -16,6 +16,7 @@ on:
       - lab/rdv-access-v6
       - lab/rdv-mail-v7
       - lab/rdv-review-v8
+      - lab/rdv-local-v9
 permissions:
   contents: read
 jobs:
