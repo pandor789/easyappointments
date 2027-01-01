@@ -1,5 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
+require_once __DIR__ . '/Ynh_mail.php';
+
 /** Private, server-side settings. Never expose the encrypted profile through the settings API. */
 final class Rdv_operations
 {
@@ -21,13 +23,31 @@ final class Rdv_operations
 
     public static function seal(array $profile): string
     {
+        if (($profile['relay']??'')==='yunohost') {
+            $profile = array_intersect_key($profile,array_flip(['relay','from_name','reply_to']));
+        }
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         return base64_encode($nonce.sodium_crypto_secretbox(json_encode($profile,JSON_THROW_ON_ERROR),$nonce,self::key()));
     }
 
     public static function read(array $row): ?array
     {
-        if (empty($row['profile'])) return null;
+        if (empty($row['profile'])) return Ynh_mail::managed() ? Ynh_mail::profile() : null;
+        $saved = self::unseal($row);
+        if (($saved['relay']??'')==='yunohost') return Ynh_mail::profile($saved);
+        if (Ynh_mail::managed() && empty($saved['smtp_auth'])) return Ynh_mail::profile();
+        return $saved;
+    }
+
+    public static function verified(array $row): bool
+    {
+        if (empty($row['profile'])) return false;
+        $saved = self::unseal($row);
+        return !Ynh_mail::managed() || !empty($saved['smtp_auth']) || ($saved['relay']??'')==='yunohost';
+    }
+
+    private static function unseal(array $row): array
+    {
         $data = base64_decode($row['profile'],true);
         $length = SODIUM_CRYPTO_SECRETBOX_NONCEBYTES;
         if (!$data || strlen($data)<=$length) throw new RuntimeException('Invalid SMTP profile.');
@@ -39,13 +59,15 @@ final class Rdv_operations
     public static function candidate(array $input): array
     {
         $mode = $input['relay']??'';
-        $sender = trim($input['sender']??'');
-        $reply = trim($input['reply']??'') ?: $sender;
+        if ($mode==='local' && Ynh_mail::managed()) throw new DomainException('relay');
+        $sender = $mode==='yunohost' ? Ynh_mail::address() : trim($input['sender']??'');
+        $reply = trim($input['reply']??'') ?: ($mode==='yunohost' ? Ynh_mail::reply() : $sender);
         $name = trim($input['sender_name']??'');
         if (!filter_var($sender,FILTER_VALIDATE_EMAIL) || !filter_var($reply,FILTER_VALIDATE_EMAIL) ||
             preg_match('/[\r\n\x00]/',$name) || strlen($name)>120 ||
             preg_match('/\.invalid$/iD',$sender) || preg_match('/\.invalid$/iD',$reply)) throw new DomainException('sender');
         $profile = ['protocol'=>'smtp','from_address'=>$sender,'from_name'=>$name,'reply_to'=>$reply];
+        if ($mode==='yunohost') return Ynh_mail::profile($profile);
         if ($mode==='local') {
             // Fixed loopback only. The optional local port is supplied by the server, never the request.
             return $profile + ['smtp_host'=>'127.0.0.1','smtp_port'=>(int)(config('rdv_local_port') ?: 25),

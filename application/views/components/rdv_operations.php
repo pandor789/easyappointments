@@ -26,9 +26,16 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <input type="hidden" name="action" value="activate">
 <label class="d-block"><?= $t('Serveur d’envoi','Delivery server') ?>
 <select class="form-select mt-1" id="rdv-relay-mode" name="relay">
-<option value="local" <?= $smtp['local']?'selected':'' ?>>Postfix · YunoHost (127.0.0.1)</option>
+<?php if ($smtp['managed']): ?>
+<option value="yunohost" <?= $smtp['local']?'selected':'' ?>><?= $t('YunoHost · Identité de l’application','YunoHost · Application identity') ?></option>
+<?php else: ?>
+<option value="local" <?= $smtp['local']?'selected':'' ?>>Postfix · Local (127.0.0.1)</option>
+<?php endif; ?>
 <option value="external" <?= !$smtp['local']?'selected':'' ?>><?= $t('Relais SMTP externe','External SMTP relay') ?></option>
 </select></label>
+<p id="rdv-identity" class="mail-hint mt-2" data-sender="<?= e($smtp['identity_sender']) ?>" data-reply="<?= e($smtp['identity_reply']) ?>" hidden>
+<?= $t('Authentification gérée par YunoHost · STARTTLS 587 en local · Aucun mot de passe personnel requis. Les réponses iront à l’adresse indiquée ci-dessous.','YunoHost manages authentication over local STARTTLS 587. No personal password required. Replies go to the address below.') ?>
+</p>
 <fieldset id="rdv-remote" class="border-0 p-0" <?= $smtp['local']?'hidden disabled':'' ?>>
 <div class="row g-2 mt-1">
 <label class="col-md-6"><?= $t('Serveur SMTP','SMTP server') ?><input class="form-control" name="host" required placeholder="smtp.example.org" value="<?= $smtp['local']?'':e($smtp['host']) ?>"></label>
@@ -39,7 +46,7 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <small><?= $t('Renseignez de nouveau les identifiants à chaque modification du relais.','Re-enter credentials when changing the relay.') ?></small>
 </fieldset>
 <div class="row g-2 mt-1 mb-3">
-<label class="col-md-6"><?= $t('Adresse d’expédition dédiée','Dedicated sender address') ?><input class="form-control" type="email" name="sender" required value="<?= e($smtp['sender']) ?>" placeholder="rdv@example.org"></label>
+<label class="col-md-6"><?= $t('Adresse d’expédition dédiée','Dedicated sender address') ?><input class="form-control" type="email" name="sender" <?= $smtp['managed'] && $smtp['local']?'readonly':'' ?> required value="<?= e($smtp['sender']) ?>" placeholder="rdv@example.org"></label>
 <label class="col-md-6"><?= $t('Nom affiché','Sender name') ?><input class="form-control" name="sender_name" maxlength="120" value="<?= e($smtp['name']) ?>" placeholder="<?= e(setting('company_name')) ?>"></label>
 <label class="col-12"><?= $t('Réponses · facultatif','Reply to · optional') ?><input class="form-control" name="reply" type="email" value="<?= e($smtp['sender']===$smtp['reply']?'':$smtp['reply']) ?>" placeholder="<?= $t('Par défaut, adresse d’expédition','Defaults to sender') ?>"></label>
 </div>

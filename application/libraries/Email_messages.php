@@ -291,6 +291,7 @@ class Email_messages
             $php_mailer->SMTPSecure = (string)$get('smtp_crypto');
             $php_mailer->Port = (int)$get('smtp_port');
             $php_mailer->Timeout = 12;
+            if (($profile['relay']??'')==='yunohost') Ynh_mail::authenticate($php_mailer);
             // Do not negotiate opportunistic TLS against a certificate issued for the public mail hostname on loopback.
             if ($php_mailer->Host==='127.0.0.1' && !$php_mailer->SMTPAuth && !$php_mailer->SMTPSecure) {
                 $php_mailer->SMTPAutoTLS = false;

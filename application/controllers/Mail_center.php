@@ -24,8 +24,11 @@ final class Mail_center extends EA_Controller
     private function transport(): array
     {
         $row = Rdv_operations::row();
-        try { $profile=Rdv_operations::read($row); }
-        catch (Throwable $e) { return ['issue'=>'locked','smtp'=>false,'security'=>'','auth'=>false,'clearAuth'=>false,'recipient'=>preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']),
+        $managed = Ynh_mail::managed();
+        $identity = ['managed'=>$managed,'identity_sender'=>$managed ? Ynh_mail::address() : '',
+            'identity_reply'=>$managed ? Ynh_mail::reply() : ''];
+        try { $profile=Rdv_operations::read($row); $verified=Rdv_operations::verified($row); }
+        catch (Throwable $e) { return $identity+['issue'=>$managed?'identity':'locked','smtp'=>false,'security'=>'','auth'=>false,'clearAuth'=>false,'recipient'=>preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']),
             'sender'=>'','reply'=>'','name'=>'','host'=>'','port'=>0,'configured'=>false,'local'=>true]; }
         $get = static fn($key)=>$profile[$key] ?? config($key);
         $host = trim((string)$get('smtp_host'));
@@ -39,12 +42,12 @@ final class Mail_center extends EA_Controller
             $get('protocol') !== 'smtp' => 'protocol',
             !$validHost || $port < 1 || $port > 65535 => 'host',
             !in_array($security,['','ssl','tls'],true) => 'security',
-            $auth && (!$get('smtp_user') || !$get('smtp_pass')) => 'auth',
+            $auth && (!$get('smtp_user') || (($profile['relay']??'')!=='yunohost' && !$get('smtp_pass'))) => 'auth',
             !filter_var($sender,FILTER_VALIDATE_EMAIL) || !filter_var($reply,FILTER_VALIDATE_EMAIL) => 'sender',
             !filter_var($this->admin['email'],FILTER_VALIDATE_EMAIL) => 'account',
             default => '',
         };
-        return ['configured'=>(bool)$profile,'local'=>!$validHost || in_array($host,['127.0.0.1','localhost','[::1]'],true),
+        return $identity+['configured'=>$verified,'local'=>!$validHost || in_array($host,['127.0.0.1','localhost','[::1]'],true),
             'sender'=>$profile['from_address']??'','reply'=>$profile['reply_to']??'','name'=>$profile['from_name']??'','host'=>$validHost ? $host : '—', 'port'=>$port, 'auth'=>$auth,
             'clearAuth'=>$auth && $security==='' && !in_array(strtolower($host),['127.0.0.1','localhost','[::1]'],true),
             'security'=>['tls'=>'STARTTLS','ssl'=>'SMTPS'][$security] ?? '',

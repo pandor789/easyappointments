@@ -21,6 +21,7 @@ $labels = [
     'waiting'=>$t('En attente','Waiting'), 'verified'=>$t('Vérification en cours','Verifying'),
 ];
 $issues = [
+    'identity'=>$t('Identité SMTP indisponible. Vérifiez le provisionnement YunoHost du LAB ou sélectionnez un relais externe.','Application SMTP identity unavailable. Check provisioning or select an external relay.'),
     'locked'=>$t('Profil SMTP illisible. Saisissez de nouveau les réglages.','Cannot read the SMTP profile. Re-enter settings.'),
     'protocol'=>$t('Le transport actif est différent de SMTP.','SMTP is not the active transport.'),
     'host'=>$t('Le serveur ou le port SMTP est absent, invalide ou neutralisé.','SMTP host or port missing, invalid or disabled.'),

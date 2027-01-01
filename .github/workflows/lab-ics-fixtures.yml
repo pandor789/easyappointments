@@ -22,6 +22,7 @@ on:
       - lab/rdv-history-v12
       - lab/rdv-cancel-v13
       - lab/rdv-operations-v14
+      - lab/rdv-smtp-v15
 permissions:
   contents: read
 jobs:
@@ -93,3 +94,10 @@ jobs:
       - run: php tests/Integration/Ics/calendar_identity_test.php
       - run: php tests/Integration/Ics/booking_workflow_test.php
       - run: php -l application/controllers/Data_maintenance.php && php -l application/controllers/Booking_confirmation.php && php -l application/controllers/Booking.php && php -l application/controllers/Google.php
+      - name: Verify managed sender, enforced STARTTLS, certificate, SASL, 553 and rotation
+        run: |
+          set -eu
+          fixture=$(mktemp -d)
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=smtp.lab.test' -addext 'subjectAltName=DNS:smtp.lab.test' -keyout "$fixture/key" -out "$fixture/cert" 2>/dev/null
+          sudo mkdir /etc/easyappointments-lab
+          sudo python3 -I tests/Integration/Baikal/smtp_identity.py "$fixture/cert" "$fixture/key" "$(command -v php)"
