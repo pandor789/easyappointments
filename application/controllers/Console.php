@@ -192,7 +192,7 @@ class Console extends EA_Controller
             case 'sync': $this->sync(); break;
             case 'outlook': $this->outlook_sync(); break;
             case 'notifications':
-                if (!Rdv_operations::verified($control)) throw new RuntimeException('Select a verified relay first.');
+                if (empty($control['profile'])) throw new RuntimeException('Select a verified relay first.');
                 $this->appointment_notifications();
                 break;
         }

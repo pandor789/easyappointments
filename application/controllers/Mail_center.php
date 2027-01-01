@@ -90,7 +90,7 @@ final class Mail_center extends EA_Controller
         try {
             $switches = Rdv_operations::switches($input);
             if ($action==='workers') {
-                if ($switches['notifications'] && !$this->transport()['configured']) throw new DomainException('unconfigured');
+                if ($switches['notifications'] && empty(Rdv_operations::row()['notifications']) && !$this->transport()['configured']) throw new DomainException('unconfigured');
                 Rdv_operations::write($switches);
                 $result = 'workers';
             } else {

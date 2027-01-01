@@ -5,8 +5,8 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
     <?php foreach ($tasks as $key=>$name): $task=$m['workers'][$key]; ?>
         <div class="col-md-4"><label class="p-2 border rounded w-100 h-100">
         <input type="checkbox" class="form-check-input me-1" name="<?= $key ?>" value="1"
-            <?= ($setup && !$smtp['configured']) || $task['enabled']?'checked':'' ?>
-            <?= !$setup && !$smtp['configured'] && $key==='notifications'?'disabled':'' ?>>
+            <?= ($setup && !$smtp['managed'] && !$smtp['configured']) || $task['enabled']?'checked':'' ?>
+            <?= !$setup && !$smtp['managed'] && !$smtp['configured'] && $key==='notifications'?'disabled':'' ?>>
         <strong><?= e($name) ?></strong>
         <?php if (!$setup): ?>
             <small class="d-block mt-1 <?= $task['enabled'] && !$task['recent']?'mail-review':'mail-hint' ?>">
@@ -52,7 +52,7 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 </div>
 <h4><?= $t('Après réussite du test','After a successful test') ?></h4>
 <?php $checks(true); ?>
-<label class="d-block mt-3"><input type="checkbox" class="form-check-input me-2" name="customers" value="1" <?= !$smtp['configured'] || $m['enabled']?'checked':'' ?>><?= $t('Activer les notifications clients dans les paramètres de réservation','Enable customer notifications in booking settings') ?></label>
+<label class="d-block mt-3"><input type="checkbox" class="form-check-input me-2" name="customers" value="1" <?= (!$smtp['managed'] && !$smtp['configured']) || $m['enabled']?'checked':'' ?>><?= $t('Activer les notifications clients dans les paramètres de réservation','Enable customer notifications in booking settings') ?></label>
 <p class="mail-hint mt-2"><?= $t('Les tâches sélectionnées reprendront les opérations en attente pour tous les prestataires connectés. La synchronisation peut écrire dans Baïkal, même si le calendrier est partagé. Outlook reste en lecture seule.', 'Selected tasks resume pending work for all connected providers. Sync can write to shared Baikal calendars. Outlook remains read-only.') ?></p>
 <label class="d-block mb-3"><input type="checkbox" class="form-check-input me-2" required name="confirm" value="self"><?= $t('Envoyer le test à mon compte administrateur','Send test to my administrator account') ?> (<?= e($smtp['recipient']) ?>)</label>
 <button class="btn btn-primary" type="submit"><?= $t('Tester et activer','Test and activate') ?></button>

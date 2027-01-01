@@ -31,6 +31,24 @@ checkIdentity(array_keys($unseal->invoke(null,$row))===['relay','from_name','rep
 checkIdentity(!Rdv_operations::verified([]) && Rdv_operations::verified($row) && Rdv_operations::read($row)===$profile);
 $legacy=['profile'=>Rdv_operations::seal(['smtp_auth'=>false,'smtp_host'=>'127.0.0.1'])];
 checkIdentity(!Rdv_operations::verified($legacy) && Rdv_operations::read($legacy)===$profile);
+// Render the setup panel with mixed existing choices. Testing mail must not opt in to work.
+function setting($name) {return 'Sample';}
+function e($s) {return htmlspecialchars($s);}
+function site_url($path) {return $path;}
+function vars($key) {return 'fixture';}
+$t=static fn($fr,$en)=>$fr;
+$m=['enabled'=>false,'workers'=>Rdv_operations::status(['outlook'=>1])];
+$smtp=['managed'=>true,'configured'=>false,'local'=>true,'identity_sender'=>$profile['from_address'],
+    'identity_reply'=>$profile['reply_to'],'sender'=>$profile['from_address'],'reply'=>$profile['reply_to'],
+    'security'=>'STARTTLS','name'=>$profile['from_name'],'recipient'=>'r…@example.org'];
+ob_start();
+require APPPATH.'views/components/rdv_operations.php';
+$html=ob_get_clean();
+checkIdentity(str_contains($html,'value="yunohost" selected') && !str_contains($html,'value="local"') &&
+    str_contains($html,'name="sender" readonly') && !str_contains($html,'olivier'));
+foreach (['sync'=>0,'outlook'=>2,'notifications'=>0,'customers'=>0] as $task=>$expected) {
+    checkIdentity(preg_match_all('/name="'. $task .'"[^>]*checked/',$html)===$expected);
+}
 $service=(new ReflectionClass(Email_messages::class))->newInstanceWithoutConstructor();
 try {
     $service->send_admin_probe('recipient@example.org',21,Rdv_operations::read($row));
