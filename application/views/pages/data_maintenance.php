@@ -43,6 +43,40 @@ $list_url = site_url('calendar?view=list');
             <button id="reset-close" type="button" class="btn btn-outline-secondary"><?= $t('Fermer','Close') ?></button>
         </div>
     </section>
+    <?php if (can('view', PRIV_CUSTOMERS)): ?>
+    <section class="card p-3 p-md-4 mb-4 border-danger" id="reset-data" aria-labelledby="purge-title">
+        <h4 id="purge-title"><?= $t('Effacer les clients et les rendez-vous','Erase customers and appointments') ?></h4>
+        <p><?= $t('Tous les prestataires et toutes les dates, même si les agendas sont déjà vides. Aucun e-mail d’annulation. Les notifications restantes seront abandonnées.',
+            'All providers and dates, even if the calendars are already empty. No cancellation emails. Outstanding notifications will be discarded.') ?></p>
+        <div class="d-flex flex-wrap gap-3 align-items-center">
+            <button type="button" class="btn btn-outline-danger" id="purge-preview" aria-controls="purge-panel"><?= $t('Prévisualiser l’effacement complet','Preview full reset') ?></button>
+            <a href="#customer-archive"><?= $t('Exporter une sauvegarde','Export a backup') ?></a>
+        </div>
+        <p role="status" id="purge-status" tabindex="-1" class="mt-3 mb-0"></p>
+        <div id="purge-panel" hidden>
+            <div class="row g-2 my-3 text-center">
+                <?php foreach (['customers'=>$t('Fiches clients','Customers'),'count'=>$t('Rendez-vous','Bookings'),
+                    'pending'=>$t('Notifications abandonnées','Outstanding notifications')] as $key=>$label): ?>
+                <div class="col-12 col-sm-4"><div class="border rounded p-2 h-100">
+                    <strong class="d-block fs-4" id="purge-<?= $key ?>"></strong><?= $label ?>
+                </div></div>
+                <?php endforeach; ?>
+            </div>
+            <p id="purge-mail"></p>
+            <p id="purge-dav"></p>
+            <p><?= $t('Les comptes du personnel, les réglages, les indisponibilités et les événements externes sont conservés. Les consentements associés sont anonymisés. Les sauvegardes et journaux techniques restent en place.',
+                'Staff accounts, settings, blocked time and external events are kept. Linked consents are anonymised. Backups and technical logs remain in place.') ?></p>
+            <p class="fw-semibold text-danger"><?= $t('Effacement irréversible. Aucun nouvel e-mail ne sera envoyé. Les messages déjà transmis ne peuvent pas être rappelés.',
+                'This action is irreversible. No new mail will be sent. Messages already submitted cannot be recalled.') ?></p>
+            <label for="purge-code"><?= $t('Pour confirmer, saisissez','To confirm, type') ?> <strong id="purge-phrase"></strong></label>
+            <input id="purge-code" type="text" autocomplete="off" spellcheck="false" class="form-control mt-2 mb-3">
+            <div class="d-flex gap-2 flex-wrap">
+                <button id="purge-close" type="button" class="btn btn-outline-secondary"><?= $t('Annuler','Cancel') ?></button>
+                <button id="purge-submit" type="button" disabled class="btn btn-danger"><?= $t('Tout effacer sans envoi','Erase all without sending') ?></button>
+            </div>
+        </div>
+    </section>
+    <?php endif; ?>
     <section class="card p-3 p-md-4 mb-4" id="provider-directory" aria-labelledby="directory-title">
         <h4 id="directory-title"><?= $t('Rendez-vous par prestataire','Appointments by provider') ?></h4>
         <p><?= $t('Ouvrez une liste pour consulter ou modifier les rendez-vous. La zone « Vider l’agenda » permet de prévisualiser les annulations sans effacer les fiches clients.',
@@ -78,6 +112,9 @@ $list_url = site_url('calendar?view=list');
             <h5 id="maintenance-title" tabindex="-1"></h5>
             <p id="maintenance-summary"></p>
             <div class="d-flex flex-wrap gap-2" id="maintenance-links"></div>
+            <?php if (can('view', PRIV_APPOINTMENTS) && can('view', PRIV_CUSTOMERS)): ?>
+            <button type="button" hidden id="purge-shortcut" class="btn btn-outline-danger mt-3"><?= $t('Prévisualiser l’effacement des clients et des rendez-vous sans envoi','Preview erasing customers and bookings without sending') ?></button>
+            <?php endif; ?>
             <div id="maintenance-confirm-controls" hidden>
                 <label for="maintenance-confirmation"><?= $t('Pour effacer ce lot de fiches, saisissez','To erase this batch of records, type') ?>
                     <strong id="maintenance-phrase"></strong></label>

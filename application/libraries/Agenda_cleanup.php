@@ -209,7 +209,7 @@ final class Agenda_cleanup
     }
 
     /** Already under the agenda lock and in the current batch transaction. No calendar transport. */
-    private static function removeLocal(array $provider, array $item): void
+    private static function removeLocal(array $provider, array $item, bool $discardMail): void
     {
         $app = get_instance();
         $db = $app->db;
@@ -223,7 +223,7 @@ final class Agenda_cleanup
             'updated_at'=>gmdate('Y-m-d H:i:s')])) {
             throw new RuntimeException('Cannot retire calendar operations.');
         }
-        if ($item['future'] && !$item['silent']) {
+        if (!$discardMail && $item['future'] && !$item['silent']) {
             Appointment_notification_outbox::localCancellation($booking,$item['recipient']);
         } else {
             if (!$db->where('appointment_id',$id)->where('kind','save')->where_in('state',['waiting','verified'])
@@ -249,7 +249,7 @@ final class Agenda_cleanup
         return $result;
     }
 
-    private static function applyBatch(array $provider, array $plan): array
+    private static function applyBatch(array $provider, array $plan, bool $discardMail = false): array
     {
         $app = get_instance();
         $db = $app->db;
@@ -259,8 +259,8 @@ final class Agenda_cleanup
             foreach ($plan['items'] as $item) {
                 $appointmentId = $item['id'];
                 $localOnly = $item['localOnly'];
-                if ($localOnly) self::removeLocal($provider,$item);
-                if ($item['future'] && !$item['silent']) {
+                if ($localOnly) self::removeLocal($provider,$item,$discardMail);
+                if (!$discardMail && $item['future'] && !$item['silent']) {
                     if (!$localOnly) Appointment_notification_outbox::withIntent('delete', true, '',
                         fn() => $app->appointments_model->delete($appointmentId), $item['recipient']);
                     $job = $db->get_where('appointment_notification_outbox',
@@ -269,7 +269,7 @@ final class Agenda_cleanup
                     ++$queued;
                 } else {
                     if (!$localOnly) $app->appointments_model->delete($appointmentId);
-                    if ($item['silent']) {
+                    if (!$discardMail && $item['silent']) {
                         // Only the specifically confirmed missing/invalid recipients. No staff mail either.
                         if (!$plan['includeMissing'] || !$db->insert('mail_attempts', [
                             'appointment_id'=>$appointmentId,'kind'=>'delete','audience'=>'customer',
@@ -380,6 +380,102 @@ final class Agenda_cleanup
             }
             session([self::ALL_TICKET=>null,self::TICKET=>null]);
             return compact('processed','queued','silent')+['mirrors'=>$preview['mirrors']];
+        } finally { Caldav_journal::unlock(); }
+    }
+
+    private const RESET_TICKET = 'rdv_data_reset_preview';
+
+    /** Nothing identifying a customer or a message is exposed by this preview. */
+    private static function resetPlan(int $role): array
+    {
+        $db = get_instance()->db;
+        [$agenda, $plans] = self::allProviders();
+        $customers = $db->where('id_roles',$role)->order_by('id')->get('users')->result_array();
+        $jobs = $db->order_by('appointment_id')->get('appointment_notification_outbox')->result_array();
+        $pending = $uncertain = 0;
+        $mail = [];
+        foreach ($jobs as $job) {
+            // Polling timestamps alone are not a change to the previewed set.
+            unset($job['updated_at'], $job['verified_at']);
+            if (!in_array($job['state'],['sent','superseded'],true)) ++$pending;
+            if (in_array($job['state'],['sending','uncertain'],true)) ++$uncertain;
+            $mail[] = self::digest($job);
+        }
+        $preview = [
+            'customers'=>count($customers), 'count'=>$agenda['count'], 'prior'=>$agenda['prior'],
+            'future'=>$agenda['count']-$agenda['prior'], 'pending'=>$pending, 'uncertain'=>$uncertain,
+            'mirrors'=>$agenda['mirrors'], 'legacy'=>$agenda['legacy'], 'preserved'=>$agenda['preserved'],
+            'queue'=>count($jobs),
+            'phrase'=>($customers || $agenda['count'] || $jobs) ?
+                (config('language') === 'french' ? 'TOUT EFFACER' : 'ERASE ALL') : null,
+        ];
+        $fingerprint = self::digest(['reset-v1',session('user_id'),$role,$customers,$agenda['fingerprint'],$mail,$preview]);
+        return [$preview,$fingerprint,$plans,array_column($customers,'id'),array_column($jobs,'appointment_id')];
+    }
+
+    /** Explicit all-provider reset. No SMTP or DAV transport in the transaction. */
+    public static function resetData(bool $execute, string $token, string $confirmation): array
+    {
+        $app = get_instance();
+        $db = $app->db;
+        $role = (int)$app->customers_model->get_customer_role_id();
+        if (!$role) throw new RuntimeException('Invalid customer role.');
+        Caldav_journal::lock();
+        try {
+            if (!$execute) {
+                [$preview,$fingerprint] = self::resetPlan($role);
+                $ticket = bin2hex(random_bytes(24));
+                session([self::RESET_TICKET=>['token'=>$ticket,'fingerprint'=>$fingerprint,'expires'=>time()+600]]);
+                return $preview + ['ticket'=>$ticket];
+            }
+            $ticket = session(self::RESET_TICKET);
+            if (!is_array($ticket) || $ticket['expires'] < time() || !hash_equals($ticket['token'],$token)) {
+                throw new RuntimeException('Preview required.');
+            }
+            if (!$db->trans_begin()) throw new RuntimeException('Transaction unavailable.');
+            try {
+                // Customer edits can occur outside the shared sync/notification lock. Lock before the first snapshot read.
+                $db->query('SELECT id FROM '.$db->dbprefix('users').' WHERE id_roles = ? ORDER BY id FOR UPDATE',[$role]);
+                $db->query('SELECT id FROM '.$db->dbprefix('appointments').' ORDER BY id FOR UPDATE');
+                $db->query('SELECT appointment_id FROM '.$db->dbprefix('appointment_notification_outbox').' FOR UPDATE');
+                [$preview,$fingerprint,$plans,$ids,$jobIds] = self::resetPlan($role);
+                if (!$preview['phrase'] || $confirmation !== $preview['phrase'] ||
+                    !hash_equals($ticket['fingerprint'],$fingerprint)) throw new RuntimeException('Refresh preview.');
+
+                $processed = 0;
+                foreach ($plans as [$provider,$plan]) {
+                    while ($plan['items']) {
+                        $processed += count($plan['items']);
+                        [$plan] = self::applyBatch($provider,$plan,true);
+                    }
+                }
+                if ($processed !== $preview['count'] || $db->where('is_unavailability',0)->count_all_results('appointments')) {
+                    throw new RuntimeException('Incomplete appointment reset.');
+                }
+                // Include orphaned notifications and their snapshots even when the agendas were already empty.
+                foreach (array_chunk($jobIds,self::LIMIT) as $chunk) {
+                    if (!$db->where_in('appointment_id',$chunk)->delete('appointment_notification_outbox') ||
+                        $db->affected_rows() !== count($chunk)) throw new RuntimeException('Queue changed.');
+                }
+                foreach (array_chunk($ids,self::LIMIT) as $chunk) {
+                    if ($db->where_in('id_users_customer',$chunk)->count_all_results('appointments')) {
+                        throw new RuntimeException('Unexpected customer dependency.');
+                    }
+                    // Use the role-scoped customer model, including its consent anonymisation.
+                    foreach ($chunk as $id) $app->customers_model->delete((int)$id);
+                }
+                if ($db->where('id_roles',$role)->count_all_results('users') ||
+                    $db->count_all('appointment_notification_outbox') ||
+                    !$db->insert('mail_attempts',['kind'=>'reset','audience'=>'admin','staff_id'=>(int)session('user_id'),
+                        'state'=>'discarded','created_at'=>gmdate('Y-m-d H:i:s')]) ||
+                    !$db->trans_status() || !$db->trans_commit()) throw new RuntimeException('Incomplete data reset.');
+            } catch (Throwable $e) {
+                $db->trans_rollback();
+                throw $e;
+            }
+            session([self::RESET_TICKET=>null,self::ALL_TICKET=>null,self::TICKET=>null]);
+            unset($preview['phrase']);
+            return $preview;
         } finally { Caldav_journal::unlock(); }
     }
 }

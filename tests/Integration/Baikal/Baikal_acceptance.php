@@ -1796,6 +1796,81 @@ class Baikal_acceptance extends EA_Controller
             !$job($noMail) && count(array_filter($inbox(),fn($msg)=>in_array('older-copy@example.org',array_column($msg['To'],'Address'),true)))===2,
             'Unexpected messages during all-provider cancellation.');
         $this->passed('Global clear: 104 bookings on 2 providers, new and verified legacy copies removed, forged UID preserved, settings, customers, internal block intact');
+        // Reproduce an already empty agenda blocked by orphaned mail, including uncertain SMTP submissions.
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $route='data_maintenance/reset_data';
+        $inspect=fn()=>$post($route,['action'=>'preview'])['result'];
+        $approve=fn($p)=>['action'=>'execute','ticket'=>$p['ticket'],'confirmation'=>$p['phrase']];
+        $reject=fn($body)=>($this->guardedPost)($route,$body)->getStatusCode()>=400;
+        $mailBefore=count($inbox());
+        $customersNow=$this->customers_model->get();
+        foreach (array_slice($customersNow,17) as $extra) $this->customers_model->delete($extra['id']);
+        for ($i=count($customersNow);$i<17;++$i) {
+            $this->db->insert('users',array_replace($second,['email'=>"reset$i@example.org"]));
+        }
+        foreach (['waiting','verified','sending','uncertain','waiting','waiting','verified','uncertain'] as $i=>$state) {
+            $this->db->insert('appointment_notification_outbox',[
+                'appointment_id'=>800001+$i,'provider_id'=>$pid,'kind'=>'delete','state'=>$state,
+                'revision'=>hash('sha256',"reset$i"),'snapshot'=>'{"notes":"private-test"}','manage_mode'=>1,
+                'updated_at'=>gmdate('Y-m-d H:i:s')]);
+        }
+        $ordinary=$post('data_maintenance/preview',['kind'=>'customers','provider_id'=>0])['plan'];
+        $this->verify($ordinary['reason']==='notifications_remaining' && $ordinary['blocked']===17 &&
+            $ordinary['notifications']===8 && !$ordinary['phrase'],'Expected 17 customers and 8 unsettled messages: '.json_encode($ordinary));
+        $this->verify(($this->webGet)($route)->getStatusCode()===405 && $reject(['action'=>'execute','confirmation'=>'TOUT EFFACER']),
+            'Reset was not restricted to a confirmed POST.');
+        $scope=$inspect();
+        $this->verify($scope['customers']===17 && $scope['pending']===8 && $scope['uncertain']===3 &&
+            !$scope['count'] && !str_contains(json_encode($scope),'private-test') && !str_contains(json_encode($scope),'@'),
+            'Incorrect reset scope or private data in preview.');
+        $request=$approve($scope);
+        foreach (['confirmation'=>'VIDER LES RDV','ticket'=>'invalid','provider_id'=>$pid] as $key=>$value) {
+            $this->verify($reject(array_replace($request,[$key=>$value])),'Invalid reset request accepted.');
+        }
+        $this->db->update('appointment_notification_outbox',['state'=>'uncertain'],['appointment_id'=>800001]);
+        $this->verify($reject($request) && count($this->customers_model->get())===17,'Mail state change ignored.');
+        $request=$approve($inspect());
+        $this->db->update('users',['last_name'=>'Updated'],['id'=>$cid]);
+        $this->verify($reject($request) && count($this->customers_model->get())===17,'Customer change ignored.');
+        $request=$approve($inspect());
+        $this->db->update('appointment_notification_outbox',['updated_at'=>gmdate('Y-m-d H:i:s',time()+10)],['appointment_id'=>800005]);
+        $complete=$post($route,$request)['result'];
+        Appointment_notification_outbox::process($t+4500);
+        $this->verify($complete['customers']===17 && $complete['pending']===8 && !$this->customers_model->get() &&
+            !$this->db->count_all('appointment_notification_outbox') && $reject($request) && !$inspect()['phrase'] &&
+            count($inbox())===$mailBefore && $this->unavailabilities_model->find($blocked) && setting('disable_booking')==='0',
+            'Pending jobs were sent, retained or replayed, booking or block changed.');
+        $this->passed('Full reset: 17 customers, 8 unsettled notifications, no SMTP, stale preview and replay rejected');
+        setting(['customer_notifications'=>'0']);
+        $localId=$newLocal('9','');
+        $this->db->update('appointments',['id_users_provider'=>$peer,'id_caldav_calendar'=>$forged],['id'=>$localId]);
+        $newCid=$this->customers_model->save($customer);
+        $ownedId=$this->appointments_model->save(['id_users_provider'=>$pid,
+            'id_users_customer'=>$newCid,'id_services'=>$service['id'],
+            'start_datetime'=>$this->day(36,'09:00:00'),'end_datetime'=>$this->day(36,'09:30:00')]);
+        $this->sync();
+        $ownedUid=$this->appointments_model->find($ownedId)['id_caldav_calendar'];
+        $scope=$inspect();
+        $this->verify($scope['count']===2 && $scope['customers']===2 && $scope['mirrors']===1 && $scope['preserved']===1 &&
+            $scope['future']===2 && str_starts_with($ownedUid,'ea2-'),'Incorrect calendar scope for full reset: '.json_encode($scope));
+        $this->db->update('appointments',['notes'=>'changed after preview'],['id'=>$localId]);
+        $this->verify($reject($approve($scope)) && count($this->appointments_model->get())===2,'Newer booking removed.');
+        $post($route,$approve($inspect()));
+        $this->verify(!$this->appointments_model->get() && !$this->customers_model->get() &&
+            !$this->db->count_all('appointment_notification_outbox') && $this->unavailabilities_model->find($blocked) &&
+            $providersBefore===$this->db->order_by('id_users')->get('user_settings')->result_array() &&
+            Caldav_journal::row($this->provider,$ownedId)['action']==='bulk_delete','Reset changed staff or lost the verified removal.');
+        $this->sync();
+        Appointment_notification_outbox::process($t+4600);
+        Appointment_notification_outbox::process($t+4631);
+        $this->verify(!$this->caldav_sync->get_event_revision($this->provider,$ownedUid) &&
+            $this->remote->get($forged.'.ics')->getHeaderLine('ETag')===$beforeTag &&
+            $this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag')===$etag && count($inbox())===$mailBefore,
+            'External copy changed, owned copy left or unexpected emails.');
+        $this->passed('Full reset: two providers, disabled mail, no address, protected and verified reservations, external copies preserved');
+        setting(['customer_notifications'=>'1']);
+        $this->customers_model->save($customer);
         $this->remove($forged.'.ics');
         $this->unavailabilities_model->delete($blocked);
         $this->db->delete('user_settings',['id_users'=>$peer]);

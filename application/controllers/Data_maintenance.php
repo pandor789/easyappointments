@@ -125,6 +125,30 @@ final class Data_maintenance extends EA_Controller
         } catch (Throwable $e) { json_response(['success'=>false],409); }
     }
 
+    /** Separate capability from ordinary cancellation. Never infer this scope from a failed check. */
+    public function reset_data(): void
+    {
+        $this->output->set_header('Cache-Control: no-store, private');
+        if ($this->input->method() !== 'post') { json_response(['success'=>false],405); return; }
+        if (cannot('view', PRIV_APPOINTMENTS) || cannot('view', PRIV_CUSTOMERS)) {
+            json_response(['success'=>false],403);
+            return;
+        }
+        $action = $this->input->post('action');
+        if (!in_array($action, ['preview','execute'], true) || $this->input->post('provider_id') !== null) {
+            json_response(['success'=>false],400);
+            return;
+        }
+        try {
+            $result = Agenda_cleanup::resetData($action === 'execute',
+                (string)$this->input->post('ticket'), (string)$this->input->post('confirmation'));
+            json_response(['success'=>true,'result'=>$result]);
+        } catch (Throwable $e) {
+            log_message('error', 'EA reset declined or rolled back ('.get_class($e).').');
+            json_response(['success'=>false],409);
+        }
+    }
+
     public function preview(): void
     {
         try {

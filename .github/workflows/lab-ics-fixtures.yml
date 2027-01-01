@@ -18,6 +18,7 @@ on:
       - lab/rdv-review-v8
       - lab/rdv-local-v9
       - lab/rdv-identity-v10
+      - lab/rdv-reset-v11
 permissions:
   contents: read
 jobs:

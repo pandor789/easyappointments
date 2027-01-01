@@ -6,9 +6,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = key => document.getElementById('maintenance-'+key);
     const preview = root.querySelector('.maintenance-preview');
     const confirm = el('confirmation'), execute = el('execute'), panel = el('plan');
+    const shortcut = document.getElementById('purge-shortcut');
     let ready = null, busy = false;
     function invalidate() {
         ready = null;
+        if (shortcut) shortcut.hidden = true;
         panel.hidden = el('confirm-controls').hidden = true;
         confirm.value = el('phrase').textContent = execute.textContent = '';
         execute.disabled = confirm.disabled = true;
@@ -19,16 +21,17 @@ document.addEventListener('DOMContentLoaded', () => {
         panel.hidden = false;
         const reason = plan.reason;
         const total = plan.blocked + plan.prior;
-        const protectedText = t('Fiches clients protégées','Protected customer records')+' · '+total+'. ';
+        const protectedText = t('Fiches clients','Protected customer records')+' · '+total+'. ';
         const summaries = {
             appointments_remaining: t('Rendez-vous restants, tous prestataires confondus','Remaining appointments across all providers')+' · '+plan.appointments+'. '+
                 t('Ouvrez les listes concernées pour consulter les rendez-vous.', 'Open the relevant lists to review the bookings.'),
             notifications_remaining: t('Notifications en attente ou à vérifier','Notifications pending or requiring review')+' · '+plan.notifications+'. '+
-                t('Vérifiez la synchronisation et la file d’envoi.', 'Check synchronization and the notification queue.'),
-            disable_booking_first: t('Désactivez temporairement la réservation publique avant tout effacement.', 'Temporarily disable public booking before erasing records.'),
+                t('Pour conserver ces envois, vérifiez la file. Pour les abandonner, utilisez l’effacement complet.', 'Check synchronization and the notification queue.'),
+            disable_booking_first: t('Désactivez temporairement la réservation publique pour effacer uniquement les fiches.', 'Temporarily disable public booking before erasing records.'),
         };
         if (reason) {
-            el('title').textContent = t('Effacement des fiches bloqué','Customer erasure blocked');
+            if (shortcut) shortcut.hidden = false;
+            el('title').textContent = t('Effacement des fiches seules','Customer records only');
             el('summary').textContent = protectedText+(summaries[reason] || t('Vérification requise.', 'Review required.'));
             if (reason === 'appointments_remaining') {
                 let shown = 0;
@@ -185,4 +188,84 @@ document.addEventListener('DOMContentLoaded', () => {
     get('preview').onclick=()=>request(false);
     get('close').onclick=()=>{reset();show('');get('preview').focus();};
     window.addEventListener('pageshow', event=>{if(event.persisted){reset();show('');}});
+});
+
+// Explicit no-mail reset. The ordinary preview cannot enable this action.
+document.addEventListener('DOMContentLoaded', () => {
+    const byId = id => document.getElementById(id);
+    if (!byId('reset-data')) return;
+    const t = (fr,en) => byId('data-maintenance').dataset.fr === '1' ? fr : en;
+    const get = key => byId('purge-'+key);
+    const code = get('code'), submit = get('submit'), status = get('status');
+    let plan = null, busy = false;
+    function check() {
+        submit.disabled = busy || !plan?.phrase || plan.phrase !== code.value;
+        get('preview').disabled = get('close').disabled = byId('purge-shortcut').disabled = busy;
+    }
+    function close() {
+        plan = null;
+        code.value = status.textContent = get('phrase').textContent = '';
+        get('panel').hidden = true;
+        check();
+    }
+    function render(r) {
+        if (!r.phrase) {
+            status.textContent = t('Aucune fiche, aucun rendez-vous et aucune notification à effacer.',
+                'No customer, appointment or notification records to erase.');
+            return;
+        }
+        plan = r;
+        status.textContent = t('Aperçu uniquement. Aucune modification.','Preview only. No changes made.');
+        for (const key of ['customers','count','pending','phrase']) get(key).textContent = r[key];
+        get('mail').textContent = t('Rendez-vous à venir','Future bookings')+' · '+r.future+'  /  '+
+            t('Entrées de la file à effacer, historique compris','Queue records to erase, including history')+' · '+r.queue+
+            '  /  '+t('Envois au résultat incertain','Unconfirmed deliveries')+' · '+r.uncertain;
+        get('dav').textContent = t('Copies Baïkal à retirer après vérification lors de la synchronisation','Baikal copies to remove after verification at sync')+
+            ' · '+r.mirrors+'  /  '+t('Dont anciennes copies','Including legacy copies')+' · '+r.legacy+
+            '  /  '+t('Rendez-vous protégés, retrait local uniquement','Protected bookings, local removal only')+' · '+r.preserved;
+        get('panel').hidden = false;
+    }
+    async function request(apply) {
+        if (busy || (apply && submit.disabled)) return;
+        const data = {action:apply?'execute':'preview',csrf_token:vars('csrf_token')};
+        if (apply) Object.assign(data,{confirmation:code.value,ticket:plan.ticket});
+        busy = true;
+        close();
+        status.textContent = apply ? t('Effacement en cours…','Erasing…') : t('Vérification…','Checking…');
+        status.focus();
+        try {
+            const response = await fetch(App.Utils.Url.siteUrl('data_maintenance/reset_data'),{
+                method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin',
+                redirect:'error',cache:'no-store',body:new URLSearchParams(data),
+            });
+            if (!response.ok) throw Error();
+            const {success,result:r} = await response.json();
+            if (!success || !r) throw Error();
+            if (!apply) render(r);
+            else {
+                byId('reset-close').click();
+                byId('maintenance-plan').hidden = true;
+                byId('maintenance-status').textContent = '';
+                document.querySelectorAll('#provider-directory a[data-provider] .text-primary').forEach(el=>{
+                    el.textContent = t('0 rendez-vous · Voir la liste →','0 bookings · View list →');
+                });
+                status.textContent = t('Effacement terminé. Fiches','Reset complete. Customers')+' · '+r.customers+
+                    '  /  '+t('Rendez-vous','Bookings')+' · '+r.count+'  /  '+t('Notifications abandonnées','Discarded notifications')+
+                    ' · '+r.pending+'  /  '+t('Retraits Baïkal à vérifier','Baikal removals to verify')+' · '+r.mirrors;
+            }
+        } catch {
+            close();
+            status.textContent = t('Résultat non confirmé. Actualisez l’aperçu pour vérifier les données restantes.',
+                'Result unconfirmed. Refresh the preview to check remaining records.');
+        } finally {
+            busy = false;
+            check();
+            status.focus();
+        }
+    }
+    code.oninput = check;
+    get('preview').onclick = byId('purge-shortcut').onclick = () => request(false);
+    submit.onclick = () => request(true);
+    get('close').onclick = () => { close(); get('preview').focus(); };
+    window.addEventListener('pageshow', event => { if (event.persisted) close(); });
 });
