@@ -136,7 +136,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el('position').textContent = page+' / '+result.pages;
             el('prev').disabled = page <= 1;
             el('next').disabled = page === result.pages;
-            if (el('clear')) el('clear').disabled = !result.counts.all && !search.value.trim();
+            if (el('clear')) el('clear').disabled = false; // Protected records may be absent from the editable list.
             if (focusAfterEdit) {
                 (root.querySelector('[data-id="'+Number(focusAfterEdit)+'"] .rdv-edit') || el('heading')).focus({preventScroll:true});
                 focusAfterEdit = null;
@@ -225,6 +225,7 @@ document.addEventListener('DOMContentLoaded', () => {
         other_source:t('Autre prestataire ou ancien calendrier. Vérifiez la source.','Another provider or previous calendar. Review source.'),
         unverified:t('Origine ou version non vérifiée. Audit Baïkal nécessaire.','Unverified source or revision. Review Baikal.'),
         modified:t('Modification locale non vérifiée. Contrôlez la synchronisation.','Unverified local edit. Check sync.'),
+        duplicate:t('Plusieurs liens vers la même copie. Vérifiez les doublons.','Multiple links to the same copy. Check duplicates.'),
         mismatch:t('Identifiants de calendrier différents. Vérifiez les doublons.','Calendar IDs differ. Check duplicates.'),
         pending:t('Opération Baïkal en attente. Contrôlez le journal.','Pending Baikal operation. Check the journal.'),
         conflict:t('Conflit de synchronisation à examiner dans Baïkal.','Review the sync conflict in Baikal.'),
@@ -290,7 +291,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             box.append(line);
         }
-        if (!matches.length) box.append(node('div','rdv-audit-line',t('Aucun résultat','No results')));
+        if (!matches.length) box.append(node('div','p-2',t('Aucun résultat','No results')));
         box.scrollTop=0;
     };
     const preview = async () => {

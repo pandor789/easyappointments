@@ -1352,6 +1352,11 @@ class Baikal_acceptance extends EA_Controller
         // Exercise local-only repair of a known owned mirror and reject any guess.
         $link = Caldav_journal::row($this->provider,$futureId);
         $linkKey = ['id'=>$link['id']];
+        $pastLink=$this->appointments_model->find($pastId)['id_caldav_calendar'];
+        $this->db->update('appointments',['id_caldav_calendar'=>$link['uid']],['id'=>$pastId]);
+        $this->verify(array_column($previewCalendar()['details'],'problem','id')[$futureId]==='duplicate',
+            'Duplicated calendar link allowed in bulk plan.');
+        $this->db->update('appointments',['id_caldav_calendar'=>$pastLink],['id'=>$pastId]);
         $beforeRepair = $this->events();
         $mailBeforeRepair = count($messages());
         $originalJob = $job($futureId);
@@ -1614,6 +1619,13 @@ class Baikal_acceptance extends EA_Controller
         $none=$newLocal('4','protected@example.org');
         $this->db->update('appointments',['id_caldav_calendar'=>'untrusted-fixture'],['id'=>$none]);
         $davBefore=$this->events();
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-provider-agenda.cjs') .
+                ' ' . (int)$pid . ' exception', $exit);
+            $this->verify($exit===0,'Mobile exception preview failed.');
+            $this->cache->delete('rate_limit_key_127.0.0.1');
+            $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        }
         $standard=$previewCalendar();
         $this->verify($standard['batch']===1 && $standard['missing']===2 && $standard['blocked']===1 &&
             $standard['notify']===1 && count($standard['details'])===4 && !str_contains(json_encode($standard),'@') &&

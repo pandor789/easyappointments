@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 
 (async () => {
     const [pid,id,total,future] = process.argv.slice(2).map(Number);
-    assert(pid && id && total>100 && future>0);
+    const exception = process.argv[3] === 'exception';
+    assert(pid && (exception || (id && total>100 && future>0)));
     const browser = await chromium.launch({executablePath:process.env.EA_TEST_CHROME,headless:true});
     const page = await browser.newPage({viewport:{width:1440,height:940}});
     page.setDefaultTimeout(13000);
@@ -23,6 +24,39 @@ const assert = require('node:assert/strict');
         assert.equal(await page.isVisible('#calendar-page'),false);
         assert.equal(await page.isVisible('#rdv-review'),false);
         assert.equal(await page.isVisible('#rdv-clear'),true);
+        if (exception) {
+            await page.setViewportSize({width:390,height:844});
+            await page.click('#rdv-clear');
+            await page.waitForSelector('#rdv-waiver');
+            const normal='VIDER '+pid;
+            assert.equal(await page.innerText('#rdv-phrase'),normal);
+            await page.selectOption('#rdv-scope','protected');
+            assert.equal(await page.locator('.rdv-audit-line').count(),1);
+            await page.selectOption('#rdv-scope','missing');
+            assert.equal(await page.locator('.rdv-audit-line').count(),2);
+            await page.fill('#rdv-confirm',normal);
+            assert(await page.isEnabled('#rdv-apply'));
+            await page.check('#rdv-include');
+            const phrase=normal+' SANS EMAIL';
+            await page.waitForFunction(v=>document.querySelector('#rdv-phrase').textContent===v,phrase);
+            assert.equal(await page.inputValue('#rdv-confirm'),'');
+            await page.fill('#rdv-confirm',normal);
+            assert(await page.isDisabled('#rdv-apply'));
+            await page.selectOption('#rdv-scope','selected');
+            assert.equal(await page.locator('.rdv-audit-line').count(),3);
+            await page.fill('#rdv-confirm',phrase);
+            assert(await page.isEnabled('#rdv-apply'));
+            await page.click('#rdv-dismiss');
+            await page.waitForSelector('#rdv-review',{state:'hidden'});
+            await page.click('#rdv-clear');
+            await page.waitForSelector('#rdv-waiver');
+            assert(!(await page.isChecked('#rdv-include')));
+            assert(await page.isDisabled('#rdv-apply'));
+            assert.deepEqual(writes,[]);
+            assert.deepEqual(errors,[]);
+            console.log('PASS: Mobile exception preview, protected and missing filters, separate consent and reset without side effects');
+            return;
+        }
         assert(await page.evaluate(()=>document.querySelector('#rdv-danger').getBoundingClientRect().bottom
             <=document.querySelector('#rdv-results').getBoundingClientRect().top+1));
         await page.reload();

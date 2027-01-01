@@ -36,6 +36,18 @@ final class Agenda_cleanup
             ->order_by('j.id','ASC')->get()->result_array() as $j) {
             $history[$j['appointment_id']][] = $j;
         }
+        // Also detect a second local appointment or a detached journal entry pointing at this copy.
+        $claims = [];
+        foreach ($db->select('id,id_caldav_calendar')->where('id_users_provider',$id)
+            ->where('id_caldav_calendar IS NOT NULL',null,false)->get('appointments')->result_array() as $claim) {
+            $claims[$claim['id_caldav_calendar']][$claim['id']] = true;
+        }
+        if ($source) {
+            foreach ($db->select('uid,appointment_id')->where('source_key',$source)
+                ->where('uid IS NOT NULL',null,false)->get('caldav_journal')->result_array() as $claim) {
+                $claims[$claim['uid']][$claim['appointment_id']] = true;
+            }
+        }
         $items = $all = $remaining = $details = [];
         $prior = $future = $blocked = $missing = $mirrors = 0;
         $name = trim($provider['first_name'].' '.$provider['last_name']);
@@ -45,6 +57,10 @@ final class Agenda_cleanup
             $aid = (int) $a['id'];
             $journal = $history[$aid] ?? [];
             $problem = self::protection($a,$journal,$google,$source,(int)$role);
+            if ($problem === null || $problem === 'relink') {
+                $uid = $a['id_caldav_calendar'] ?: ($journal[0]['uid'] ?? null);
+                if ($uid && count($claims[$uid] ?? []) > 1) $problem = 'duplicate';
+            }
             $later = new DateTimeImmutable($a['start_datetime'],$zone) > $now;
             $invalid = $later && !filter_var($a['recipient'],FILTER_VALIDATE_EMAIL);
             $selected = !$problem && (!$invalid || $includeMissing);
