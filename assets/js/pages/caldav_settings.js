@@ -55,6 +55,9 @@ App.Pages.CaldavSettings = (function () {
     function renderDiagnostic() {
         const d = diagnostic;
         if (!d) return;
+        if (!Array.isArray(d.findings)) throw new Error(t('Constats manquants dans la réponse.', 'Missing findings in response.'));
+        const findings = d.findings;
+        const pairCounts = d.pair_counts;
         const states = {
             read: t('lecture directe réussie', 'live read succeeded'), cached: t('instantané récent', 'recent snapshot'),
             disabled: t('non configuré', 'not configured'), unavailable: t('non vérifié / indisponible', 'unverified / unavailable'),
@@ -94,19 +97,22 @@ App.Pages.CaldavSettings = (function () {
             d.counts.outlook_intervals + ' ' + t('plages Outlook', 'Outlook busy intervals') + ' · ' +
             (d.held.current + d.held.historical) + ' ' + t('correspondances protégées (voir audit dédié)', 'held mappings (see dedicated audit)'));
         const list = appendText(summary, 'ul', '', 'mb-0');
-        for (const [k,v] of Object.entries(d.pair_counts)) appendText(list, 'li', (labels[k] || k) + ' : ' + v);
+        Object.keys(pairCounts).forEach(function (key) {
+            appendText(list, 'li', (labels[key] || key) + ' : ' + pairCounts[key]);
+        });
         if (d.findings_truncated) appendText(summary, 'div', t('Les 100 premiers constats sont affichés ; les compteurs couvrent les comparaisons effectuées.', 'First 100 findings shown; counts cover comparisons performed.'), 'small text-muted');
         const plans = {protect_booking: t('Protéger le rendez-vous client ; vérifier les horaires.', 'Protect appointment; verify times.'),
             check_busy_sources: t('Comparer les sources occupées ; ne modifier aucun événement.', 'Review busy sources; do not modify events.'),
             compare_preserve_both: t('Comparer les éléments ; conserver les deux.', 'Compare records; keep both.')};
         const describe = r => (kinds[r.kind] || r.kind) + (r.id ? ' #' + r.id : '') + ' · ' + r.start + ' — ' + r.end;
-        for (const f of d.findings) {
+        findings.forEach(function (finding) {
             const tr = rows.insertRow();
-            for (const value of [labels[f.code], describe(f.first), describe(f.second), plans[f.plan]]) {
-                tr.insertCell().textContent = value || '—';
-            }
-        }
-        if (!d.findings.length) {
+            tr.insertCell().textContent = labels[finding.code] || finding.code;
+            tr.insertCell().textContent = describe(finding.first);
+            tr.insertCell().textContent = describe(finding.second);
+            tr.insertCell().textContent = plans[finding.plan] || '—';
+        });
+        if (findings.length === 0) {
             const cell = rows.insertRow().insertCell();
             cell.colSpan = 4;
             cell.textContent = t('Aucun constat dans les données examinées.', 'No findings in reviewed data.');
@@ -558,7 +564,7 @@ App.Pages.CaldavSettings = (function () {
             clearDiagnostic();
             diagnostic = requireSuccess(await App.Http.CaldavSettings.supervision($provider.val(), $('#supervision-days').val()));
             if (Number(diagnostic.provider_id) !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Prestataire incohérent.', 'Unexpected provider.')); }
-            try { renderDiagnostic(); } catch (e) { clearDiagnostic(); throw e; }
+            try { renderDiagnostic(); } catch (e) { console.error('Calendar supervision rendering failed', e.stack); clearDiagnostic(); throw e; }
         }));
         $('#supervision-export').on('click', exportDiagnostic);
         $('#supervision-days').on('change', clearDiagnostic);

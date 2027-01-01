@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
         let groupedReads = 0;
         let grouped = false;
         page.on('pageerror', e => errors.push(e.message));
+        page.on('console', message => { if (message.text().includes('Calendar supervision rendering failed')) console.error(message.text()); });
         page.on('request', r => {
             if (grouped && r.method() === 'POST' && /\/held_check(?:[/?]|$)/.test(r.url())) ++groupedReads;
             if (r.method() === 'POST' && /\/caldav\/(sync|connect|disable)/.test(r.url())) unexpectedWrites.push(r.url());
