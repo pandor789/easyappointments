@@ -374,6 +374,16 @@ class Baikal_acceptance extends EA_Controller
         $this->sync();
         $this->verify($this->events() === [] && !Caldav_journal::row($provider, $id),
             'Internal unavailability exported or queued.');
+        $this->load->library('availability');
+        $planProvider = $provider;
+        $planProvider['settings']['working_plan'] = json_encode(array_fill_keys(
+            ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],
+            ['start'=>'08:00','end'=>'18:00','breaks'=>[]]));
+        $blockDate = substr($block['start_datetime'], 0, 10);
+        $hours = $this->availability->get_available_hours($blockDate, $service, $planProvider);
+        $this->verify(!in_array('10:00', $hours, true) && in_array('15:00', $hours, true),
+            'Local restriction not reflected in public availability.');
+
         $local['end_datetime'] = $this->day(1, '11:30:00');
         $this->unavailabilities_model->save($local);
         $this->sync();
@@ -967,6 +977,11 @@ class Baikal_acceptance extends EA_Controller
         $this->providers_model->save($this->provider);
         setting(['disable_booking' => '0', 'require_captcha' => '0', 'display_terms_and_conditions' => '0',
             'display_privacy_policy' => '0']);
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-booking-slots.cjs') .
+                ' ' . escapeshellarg(substr($this->day(26), 0, 10)), $exit);
+            $this->verify($exit === 0, 'Mobile browser booking slots failed.');
+        }
         $page = $web->get($link);
         $this->verify($page->getStatusCode() === 200 && str_contains((string) $page->getBody(), $appointment['hash']),
             'Customer management page did not open from the email.');
