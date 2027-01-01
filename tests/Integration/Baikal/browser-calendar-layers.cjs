@@ -25,6 +25,25 @@ const assert = require('node:assert/strict');
         await page.locator('.fc-layer-outlook').first().waitFor({state:'visible', timeout:15000});
         await page.locator('.fc-layer-baikal').first().waitFor({state:'visible'});
         await page.locator('.fc-layer-easyappointments').first().waitFor({state:'visible'});
+        for (const width of [1440, 820, 390]) {
+            await page.setViewportSize({width,height:width===1440?800:900});
+            await page.waitForTimeout(380);
+            const dims=await page.evaluate(()=>{
+                const box=document.querySelector('.fc-timegrid-slots').closest('.fc-scroller');
+                return [document.documentElement.scrollWidth,box.scrollHeight-box.clientHeight,
+                    document.querySelectorAll('.fc-timegrid-slot-lane').length,
+                    document.getElementById('header-logo').getBoundingClientRect().right];
+            });
+            console.log('Hours fit',width,dims);
+            assert.equal(dims[2],24);
+            assert(dims[0]<=width+2 && dims[1]<=4 && dims[3]>width-50,'Full day or brand out of bounds');
+        }
+        await page.setViewportSize({width:1440,height:1000});
+        for (const mode of ['detail','day','all']) {
+            await page.selectOption('#calendar-scale',mode);
+            await page.waitForTimeout(150);
+            assert.equal(await page.locator('.fc-timegrid-slot-lane').count(),{detail:96,day:28,all:24}[mode]);
+        }
         const external = await page.evaluate(() => $('#calendar').data('fullCalendar').getEvents()
             .filter(e => e.classNames.includes('fc-calendar-external')).map(e => ({
                 title:e.title, data:e.extendedProps.data, editable:e.startEditable,

@@ -53,7 +53,7 @@
 
             <?php if (can('add', PRIV_APPOINTMENTS)): ?>
                 <div class="dropdown d-inline-block">
-                    <button class="btn btn-light" type="button" data-bs-toggle="dropdown">
+                    <button class="btn btn-light" type="button" data-bs-toggle="dropdown" aria-label="<?= lang('add') ?>">
                         <i class="fas fa-plus-square"></i>
                     </button>
                     <ul class="dropdown-menu">
@@ -79,7 +79,7 @@
                 </div>
             <?php endif; ?>
 
-            <button id="reload-appointments" class="btn btn-light"
+            <button aria-label="<?= lang('reload_appointments_hint') ?>" id="reload-appointments" class="btn btn-light"
                     data-tippy-content="<?= lang('reload_appointments_hint') ?>">
                 <i class="fas fa-sync-alt"></i>
             </button>
@@ -103,9 +103,16 @@
 
     <?php if (vars('calendar_view') === CALENDAR_VIEW_DEFAULT): ?>
         <?php $t = static fn($fr, $en) => config('language') === 'french' ? $fr : $en; ?>
-        <section class="border rounded px-3 py-2 mb-3" aria-labelledby="calendar-layers-heading">
+        <section id="layer-strip" class="border rounded px-3 py-2 mb-3" aria-labelledby="calendar-layers-heading">
             <div class="d-flex flex-wrap gap-3 align-items-center">
-                <strong id="calendar-layers-heading" class="small"><?= $t('Calendriers affichés', 'Displayed calendars') ?></strong>
+                <label class="scale-label" for="calendar-scale">
+                    <select class="form-select form-select-sm" id="calendar-scale" aria-label="<?= $t('Échelle horaire','Time scale') ?>">
+                        <option value="day"><?= $t('Journée · 7 h – 21 h', 'Day · 07–21') ?></option>
+                        <option value="all"><?= $t('24 heures','24 hours') ?></option>
+                        <option value="detail"><?= $t('Détail · 15 min','Detail · 15 min') ?></option>
+                    </select>
+                </label>
+                <strong id="calendar-layers-heading" class="visually-hidden"><?= $t('Calendriers affichés', 'Displayed calendars') ?></strong>
                 <label class="form-check form-check-inline mb-0 d-flex gap-2 align-items-center">
                     <input type="checkbox" class="form-check-input calendar-layer-toggle mt-0" id="calendar-layer-ea" value="easyappointments" checked>
                     <span class="badge text-bg-primary">Easy!Appointments</span>
@@ -129,7 +136,7 @@
                 <?php endif; ?>
             </div>
             <div id="calendar-layers-status" role="status" aria-live="polite" class="small text-muted mt-2"></div>
-            <div class="small text-muted"><?= $t('Les cases modifient uniquement l’affichage. Les indisponibilités de toutes les sources restent prises en compte pour les réservations.', 'Checkboxes change visibility only. Availability still accounts for every source.') ?></div>
+            <details class="layer-help"><summary><?= $t('À propos des filtres', 'About filters') ?></summary><div class="small text-muted"><?= $t('Les cases modifient uniquement l’affichage. Les indisponibilités de toutes les sources restent prises en compte pour les réservations.', 'Checkboxes change visibility only. Availability still accounts for every source.') ?></div></details>
         </section>
     <?php endif; ?>
 

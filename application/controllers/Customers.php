@@ -358,7 +358,30 @@ class Customers extends EA_Controller
 
             $customer = $this->customers_model->find($customer_id);
 
-            $this->customers_model->delete($customer_id);
+            require_once APPPATH . 'libraries/Caldav_journal.php';
+            Caldav_journal::lock();
+            try {
+                if (!$this->db->trans_begin()) throw new RuntimeException('Transaction unavailable.');
+                try {
+                    $this->db->query('SELECT id FROM ' . $this->db->dbprefix('users') . ' WHERE id = ? FOR UPDATE', [$customer_id]);
+                    if ($this->db->where('id_users_customer', $customer_id)->count_all_results('appointments')) {
+                        throw new RuntimeException(config('language') === 'french'
+                            ? 'Cette fiche possède encore des rendez-vous. Aucune suppression effectuée.'
+                            : 'This customer still has appointments. Nothing was deleted.');
+                    }
+                    $pending = $this->db->select('snapshot')->where_not_in('state', ['sent', 'superseded'])
+                        ->where('kind', 'delete')->get('appointment_notification_outbox')->result_array();
+                    foreach ($pending as $job) {
+                        $snapshot = json_decode($job['snapshot'] ?? '', true);
+                        if (!$snapshot || (int) ($snapshot['id_users_customer'] ?? 0) === (int) $customer_id) {
+                            throw new RuntimeException(config('language') === 'french'
+                                ? 'Une notification d’annulation reste à traiter.' : 'An outstanding notification prevents deletion.');
+                        }
+                    }
+                    $this->customers_model->delete($customer_id);
+                    if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException('Customer erasure failed.');
+                } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
+            } finally { Caldav_journal::unlock(); }
 
             $this->webhooks_client->trigger(WEBHOOK_CUSTOMER_DELETE, $customer);
 

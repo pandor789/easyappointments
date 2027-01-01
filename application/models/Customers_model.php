@@ -331,7 +331,7 @@ class Customers_model extends EA_Model
         $this->db->where('id_users', $customer_id);
         $this->db->update('consents', [
             'id_users' => null,
-            'first_name' => '[DELETED]',
+            'ip' => '0.0.0.0', 'first_name' => '[DELETED]',
             'last_name' => '[DELETED]',
             'email' => '[DELETED]',
         ]);
@@ -341,7 +341,7 @@ class Customers_model extends EA_Model
             $this->db->where('email', $customer['email']);
             $this->db->where('id_users IS NULL', null, false);
             $this->db->update('consents', [
-                'first_name' => '[DELETED]',
+                'ip' => '0.0.0.0', 'first_name' => '[DELETED]',
                 'last_name' => '[DELETED]',
                 'email' => '[DELETED]',
             ]);

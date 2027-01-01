@@ -172,17 +172,61 @@ App.Utils.CalendarDefaultView = (function () {
 
     // Helper Functions
 
-    /**
-     * Get the calendar height based on window size.
-     *
-     * @returns {number} Calendar height in pixels (minimum 700px).
-     */
+    const scaleKey = 'owavi.agenda.scale.v1';
+    const scaleInput = document.getElementById('calendar-scale');
+    const scaleOptions = {
+        day: {slotMinTime: '07:00', slotMaxTime: '21:00', slotDuration: '00:30', slotLabelInterval:'01:00'},
+        all: {slotMinTime: '00:00', slotMaxTime: '24:00', slotDuration: '01:00', slotLabelInterval:'01:00'},
+        detail: {slotMinTime: '00:00', slotMaxTime: '24:00', slotDuration: '00:15', slotLabelInterval:'01:00'},
+    };
     function getCalendarHeight() {
-        const offset = $footer.outerHeight() + $header.outerHeight() + $calendarToolbar.outerHeight() + ($('#calendar-layers-heading').closest('section').outerHeight(true) || 0) + 35;
-        const height = window.innerHeight - offset;
-
-        return Math.max(height, 700);
+        const top = $calendar[0].getBoundingClientRect().top + window.scrollY;
+        const footer = $footer.is(':visible') ? $footer.outerHeight(true) : 0;
+        return Math.max(335, Math.floor(window.innerHeight - top - footer - 14));
     }
+
+    function fitScale() {
+        if (!scaleInput || !fullCalendar) return;
+        $calendar.attr('data-scale', scaleInput.value);
+        if (scaleInput.value !== 'detail') {
+            const grid = $calendar[0].querySelector('.fc-timegrid-slots');
+            const scroller = grid?.closest('.fc-scroller');
+            const rows = grid?.querySelectorAll('tr').length;
+            if (scroller?.clientHeight && rows) {
+                const px = Math.max(12, Math.floor((scroller.clientHeight - 3) / rows));
+                $calendar[0].style.setProperty('--hour-row', px + 'px');
+            }
+        }
+        fullCalendar.updateSize();
+    }
+
+    function prepareScale() {
+        if (!scaleInput) return;
+        let saved;
+        try { saved = localStorage.getItem(scaleKey); } catch {}
+        scaleInput.value = Object.keys(scaleOptions).includes(saved) ? saved : 'all';
+        $calendar.attr('data-scale', scaleInput.value);
+        scaleInput.addEventListener('change', () => {
+            const mode = scaleInput.value;
+            try { localStorage.setItem(scaleKey, mode); } catch {}
+            $calendar.attr('data-scale', mode);
+            fullCalendar.batchRendering(() => {
+                for (const [k,v] of Object.entries(scaleOptions[mode])) fullCalendar.setOption(k,v);
+            });
+            requestAnimationFrame(() => {
+                fitScale();
+                fullCalendar.scrollToTime(mode === 'detail' ? '07:00' : '00:00');
+            });
+        });
+        let handle;
+        const resize = new ResizeObserver(() => {
+            cancelAnimationFrame(handle);
+            handle = requestAnimationFrame(() => { if (fullCalendar) onWindowResize(); });
+        });
+        document.querySelectorAll('#header, #calendar-toolbar, #layer-strip, #caldav-conflict-panel, #sync-alert, #footer')
+            .forEach(el => resize.observe(el));
+    }
+
 
     /**
      * Get the selected filter type from the dropdown.
@@ -900,13 +944,16 @@ App.Utils.CalendarDefaultView = (function () {
      * Handle calendar window resize.
      */
     function onWindowResize() {
-        fullCalendar.setOption('height', getCalendarHeight());
+        const height = getCalendarHeight();
+        if (height !== fullCalendar.getOption('height')) fullCalendar.setOption('height', height);
+        requestAnimationFrame(fitScale);
     }
 
     /**
      * Handle calendar dates change (view render).
      */
     function onDatesSet() {
+        requestAnimationFrame(fitScale);
         if (!$selectFilterItem.val()) return;
 
         refreshCalendarAppointments(
@@ -980,7 +1027,8 @@ App.Utils.CalendarDefaultView = (function () {
                     ? appointment.service.name
                     : [appointment.provider.first_name, appointment.provider.last_name].filter(Boolean).join(' ');
 
-            const title = appointment.calendar_title || ('Easy!Appointments · ' + (customerName ? customerName + ' - ' + type : appointment.service.name));
+            const prefix = Number(appointment.owavi_local_restore) ? layerLabel('Restauré · local · ', 'Restored · local · ') : '';
+            const title = prefix + (appointment.calendar_title || ('Easy!Appointments · ' + (customerName ? customerName + ' - ' + type : appointment.service.name)));
 
             return {
                 id: appointment.id,
@@ -1383,7 +1431,8 @@ App.Utils.CalendarDefaultView = (function () {
      */
     function initialize() {
         const {columnFormat, timeFormat, slotTimeFormat} = getFormatSettings();
-        const initialView = window.innerWidth < 468 ? 'timeGridDay' : 'timeGridWeek';
+        prepareScale();
+        const initialView = window.innerWidth < 740 ? 'timeGridDay' : 'timeGridWeek';
         const firstWeekdayNumber = App.Utils.Date.getWeekdayId(vars('first_weekday'));
 
         // Create FullCalendar instance
@@ -1394,10 +1443,11 @@ App.Utils.CalendarDefaultView = (function () {
             height: getCalendarHeight(),
             editable: true,
             firstDay: firstWeekdayNumber,
-            slotDuration: '00:15:00',
+            ...scaleOptions[scaleInput?.value || 'all'],
+            eventMinHeight: 15,
+            expandRows: true,
             snapDuration: '00:15:00',
-            scrollTime: '07:00:00',
-            slotLabelInterval: '01:00',
+            scrollTime: scaleInput?.value === 'detail' ? '07:00:00' : '00:00:00',
             eventTimeFormat: timeFormat,
             eventTextColor: '#333',
             eventColor: EVENT_COLORS.default,

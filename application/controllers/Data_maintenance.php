@@ -159,4 +159,30 @@ final class Data_maintenance extends EA_Controller
             } finally { Caldav_journal::unlock(); }
         } catch (Throwable $e) { json_exception($e); }
     }
+
+    /** Admin only, POST + application CSRF, never accept a file or secret in a URL. */
+    public function archive(): void
+    {
+        method('post');
+        $this->output->set_header('Cache-Control: no-store');
+        require_once APPPATH . 'libraries/Owavi_archive.php';
+        $action = $this->input->post('action');
+        try {
+            if (!in_array($action, ['export','preview','restore'], true)) throw new InvalidArgumentException();
+            $archive = new Owavi_archive();
+            Caldav_journal::lock();
+            try {
+                if (!$this->db->trans_begin()) throw new RuntimeException();
+                try {
+                    $result = $action === 'export' ? $archive->snapshot() : $archive->restore(
+                        (string) $this->input->post('payload'), $action === 'restore',
+                        (string) $this->input->post('confirmation'), (string) $this->input->post('fingerprint'));
+                    if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException();
+                } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
+            } finally { Caldav_journal::unlock(); }
+            json_response(['success'=>true] + $result);
+        } catch (Throwable $e) {
+            json_response(['success'=>false, 'error'=> $e instanceof LengthException ? 'size' : 'invalid_or_changed'], 422);
+        }
+    }
 }

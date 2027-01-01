@@ -155,6 +155,7 @@ class Google extends EA_Controller
 
             // Sync each appointment with Google Calendar by following the project's sync protocol (see documentation).
             foreach ($local_events as $local_event) {
+                if (!empty($local_event['owavi_local_restore'])) continue; // Archive restores never recreate remote events.
                 if (!$local_event['is_unavailability']) {
                     $service = $CI->services_model->find($local_event['id_services']);
                     $customer = $CI->customers_model->find($local_event['id_users_customer']);

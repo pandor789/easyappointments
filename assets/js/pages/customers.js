@@ -80,7 +80,7 @@ App.Pages.Customers = (function () {
             $(event.currentTarget).addClass('selected');
             $('#edit-customer, #delete-customer').prop('disabled', false);
 
-            // Automatically enter edit mode
+            // Always reveal actions when switching from a new to an existing customer.
             $('#customers-page').addClass('editing');
             $customers.find('.record-details').find('input, select, textarea').prop('disabled', false);
             $customers.find('.record-details .form-label span').prop('hidden', false);
@@ -188,7 +188,10 @@ App.Pages.Customers = (function () {
                 },
             ];
 
-            App.Utils.Message.show(lang('delete_customer'), lang('delete_record_prompt'), buttons);
+            const note = String(vars('language_code') || '').startsWith('fr')
+                ? 'Seule la fiche sélectionnée sera effacée. Les rendez-vous et les notifications en attente bloquent cette opération.'
+                : 'Only this customer will be erased. Existing appointments and pending notifications prevent deletion.';
+            App.Utils.Message.show(lang('delete_customer'), note, buttons);
         });
     }
 
@@ -279,6 +282,7 @@ App.Pages.Customers = (function () {
 
         $customers.find('#edit-customer, #delete-customer').prop('disabled', true);
         $customers.find('#add-edit-delete-group').show();
+        $customers.find('#delete-customer').show();
         $customers.find('#save-cancel-group').hide();
 
         $customers.find('.record-details .is-invalid').removeClass('is-invalid');

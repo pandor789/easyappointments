@@ -55,7 +55,7 @@ class Appointment_notification_outbox
                 return;
             }
             $settings = $db->get_where('user_settings', ['id_users' => $appointment['id_users_provider']])->row_array();
-            $source = filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN) ?
+            $source = empty($appointment['owavi_local_restore']) && filter_var($settings['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN) ?
                 Caldav_journal::source($settings) : null;
             if (!$source && filter_var($settings['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                 return; // Legacy Google-only notification behavior is unchanged.
@@ -64,7 +64,7 @@ class Appointment_notification_outbox
             $snapshot = $kind === 'delete' ? array_intersect_key($appointment, array_flip([
                 'id', 'start_datetime', 'end_datetime', 'hash', 'id_services', 'id_users_provider',
                 'id_users_customer', 'id_caldav_calendar', 'notes', 'location', 'meeting_link',
-                'status', 'is_unavailability',
+                'status', 'is_unavailability', 'owavi_local_restore',
             ])) : null;
             $values = [
                 'provider_id' => $appointment['id_users_provider'], 'source_key' => $source, 'revision' => $revision,
@@ -110,7 +110,7 @@ class Appointment_notification_outbox
             return false;
         }
         if (!$job['source_key']) {
-            return empty($provider['settings']['caldav_sync']);
+            return !empty($appointment['owavi_local_restore']) || empty($provider['settings']['caldav_sync']);
         }
         if (empty($provider['settings']['caldav_sync']) ||
             Caldav_journal::source($provider['settings']) !== $job['source_key']) {

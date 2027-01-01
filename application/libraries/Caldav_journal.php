@@ -117,7 +117,7 @@ class Caldav_journal
 
     private static function enqueue(array $local, array $settings, string $action, bool $explicit = false): void
     {
-        if (!empty($local['is_unavailability'])) {
+        if (!empty($local['is_unavailability']) || !empty($local['owavi_local_restore'])) {
             return; // Local booking restrictions are never outbound CalDAV objects.
         }
         $uid = self::uid($local);

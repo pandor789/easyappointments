@@ -3,6 +3,13 @@
 <?php section('content'); ?>
 
 <div class="container backend-page py-3" id="customers-page">
+    <?php if (session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTINGS) && can('delete', PRIV_CUSTOMERS) && can('delete', PRIV_APPOINTMENTS)): ?>
+    <div class="d-flex justify-content-end gap-2 mb-3 flex-wrap"><a class="btn btn-outline-primary" id="archive-customers" href="<?= site_url('data_maintenance') ?>#customer-archive">
+                <i class="fas fa-file-export me-2" aria-hidden="true"></i><?= config('language') === 'french' ? 'Exporter / restaurer' : 'Export / restore' ?>
+            </a>
+        <a class="btn btn-outline-secondary" href="<?= site_url('data_maintenance') ?>#erase-customers"><?= config('language') === 'french' ? 'Effacement groupé' : 'Bulk erasure' ?></a>
+    </div>
+    <?php endif; ?>
     <div class="row" id="customers">
         <div id="filter-customers" class="filter-records col col-12 mb-4">
             <?php if (
@@ -36,7 +43,7 @@
         </div>
 
         <div class="record-details col-12 mb-4">
-            <div class="btn-toolbar mb-4">
+            <div class="btn-toolbar mb-4 gap-2 align-items-center">
                 <div id="add-edit-delete-group" class="btn-group">
 
                     <?php if (can('edit', PRIV_CUSTOMERS)): ?>
@@ -55,14 +62,15 @@
                     <button id="cancel-customer" class="btn btn-outline-secondary">
                         <?= lang('cancel') ?>
                     </button>
-                    <?php if (can('delete', PRIV_CUSTOMERS)): ?>
-                        <button id="delete-customer" class="btn btn-outline-danger ms-2">
-                            <i class="fas fa-trash-alt me-2"></i>
-                            <?= lang('delete') ?>
-                        </button>
-                    <?php endif; ?>
+
                 </div>
 
+                    <?php if (can('delete', PRIV_CUSTOMERS)): ?>
+                        <button id="delete-customer" type="button" disabled class="btn btn-outline-danger ms-2">
+                            <i class="fas fa-trash-alt me-2"></i>
+                            <?= config('language') === 'french' ? 'Supprimer la fiche' : 'Delete customer' ?>
+                        </button>
+                    <?php endif; ?>
             </div>
 
             <input id="customer-id" type="hidden">

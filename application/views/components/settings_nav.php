@@ -32,4 +32,7 @@
             <?= lang('integrations') ?>
         </a>
     </li>
+    <?php if (session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTINGS) && can('delete', PRIV_CUSTOMERS) && can('delete', PRIV_APPOINTMENTS)): ?>
+    <li class="nav-item mb-3"><a class="nav-link px-0 py-2" href="<?= site_url('data_maintenance') ?>"><?= config('language') === 'french' ? 'Gestion des données' : 'Data maintenance' ?></a></li>
+    <?php endif; ?>
 </ul>

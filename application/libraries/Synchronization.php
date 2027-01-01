@@ -58,6 +58,7 @@ class Synchronization
         array $customer,
         array $settings,
     ): void {
+        if (!empty($appointment['owavi_local_restore'])) return;
         // Every integration gets its own try/catch, so that a failing one does not stop the rest from syncing.
 
         if ($provider['settings']['google_sync'] && empty($provider['settings']['caldav_sync'])) {

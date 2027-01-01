@@ -1310,6 +1310,16 @@ class Baikal_acceptance extends EA_Controller
         $this->put('maintenance-external.ics', $this->calendar('maintenance-external', $this->day(30,'11:00:00'), $this->day(30,'12:00:00')));
         $this->sync();
         $externalRevision = $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag');
+        $export = $post('data_maintenance/archive', ['action'=>'export']);
+        $this->verify($export['customers'] > 0 && $export['appointments'] >= 2 &&
+            $export['appointments'] === count($this->appointments_model->get()), 'Snapshot missed a booking.');
+        $preview = $post('data_maintenance/archive', ['action'=>'preview', 'payload'=>$export['payload']]);
+        $this->verify(!$preview['customers'] && !$preview['appointments'] && in_array('booking',$preview['reasons'],true),
+            'Existing rows were not recognized or open booking was ignored.');
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-archive.cjs'), $exit);
+            $this->verify($exit === 0, 'Encrypted import/export UI failed.');
+        }
         $plan = $post('data_maintenance/preview', ['kind' => 'calendar', 'provider_id' => $pid])['plan'];
         $this->verify($plan['batch'] >= 2 && $plan['future'] >= 1 && $plan['prior'] >= 1 &&
             $this->appointments_model->find($futureId) && $this->appointments_model->find($pastId),
@@ -1332,6 +1342,28 @@ class Baikal_acceptance extends EA_Controller
             'fingerprint' => $purge['fingerprint'], 'confirmation' => $purge['phrase']]);
         $this->verify(!$this->customers_model->get() && $this->providers_model->find($pid) &&
             $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision, 'Customer erasure affected non-customer data.');
+        $preview = $post('data_maintenance/archive', ['action'=>'preview','payload'=>$export['payload']]);
+        $this->verify(!$preview['reasons'] && $preview['customers'] === $export['customers'] &&
+            $preview['appointments'] === $export['appointments'] && !$this->customers_model->get(),
+            'Restore was not ready or preview mutated state: ' . json_encode($preview));
+        $countJobs = $this->db->count_all('appointment_notification_outbox');
+        $post('data_maintenance/archive', ['action'=>'restore','payload'=>$export['payload'],
+            'fingerprint'=>$preview['fingerprint'], 'confirmation'=>'RESTAURER']);
+        $restored = $this->appointments_model->get(['owavi_local_restore'=>1]);
+        $this->verify(count($restored) === $export['appointments'] && count($this->customers_model->get()) === $export['customers'] &&
+            $this->db->count_all('appointment_notification_outbox') === $countJobs, 'Restore wrote email jobs or lost customer records.');
+        $repeat = $post('data_maintenance/archive', ['action'=>'preview','payload'=>$export['payload']]);
+        $this->verify(!$repeat['appointments'] && !$repeat['customers'] && !$repeat['reasons'], 'Duplicate recovery was proposed.');
+        $this->sync();
+        foreach ($restored as $row) {
+            $this->verify(!$row['id_caldav_calendar'] && !$row['id_google_calendar'] &&
+                !Caldav_journal::row($this->provider, (int) $row['id']), 'Restored record was routed to a calendar.');
+        }
+        $this->verify($this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision,
+            'Restore changed the external resource.');
+        $this->db->delete('appointments', ['owavi_local_restore'=>1]);
+        foreach ($this->customers_model->get() as $c) $this->customers_model->delete((int) $c['id']);
+        $this->passed('Customer archive: preview, restore all past/future EA appointments, no replay, no duplicate, no external write');
         $this->remove('maintenance-external.ics'); // disposable external resource only, to reset the fixture
         $this->sync();
         // Recovery stage needs one disposable customer; recreate it after testing erasure.

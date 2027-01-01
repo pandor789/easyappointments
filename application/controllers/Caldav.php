@@ -260,6 +260,7 @@ class Caldav extends EA_Controller
             // Sync each appointment with CalDAV Calendar by following the project's sync protocol (see documentation).
 
             foreach ($local_events as $local_event) {
+                if (!empty($local_event['owavi_local_restore'])) continue; // Archive restores never recreate remote events.
                 if (str_contains((string) $local_event['id_caldav_calendar'], '-RECURRENCE-')) {
                     continue;
                 }

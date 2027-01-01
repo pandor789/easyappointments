@@ -1,0 +1,40 @@
+const { chromium }=require('playwright-core');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+(async()=>{
+    const browser=await chromium.launch({executablePath:process.env.EA_TEST_CHROME,headless:true});
+    try {
+        const page=await browser.newPage({viewport:{width:1280,height:800}});
+        page.setDefaultTimeout(12000);
+        const base='http://127.0.0.1:8082/index.php/';
+        const errors=[];
+        page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+        await page.goto(base+'login');
+        await page.fill('#username','administrator');
+        await page.fill('#password','administrator');
+        await Promise.all([page.waitForURL(/calendar/),page.click('#login')]);
+        await page.goto(base+'customers');
+        await page.locator('.customer-row').first().click();
+        assert(await page.locator('#delete-customer').isVisible());
+        await page.click('#archive-customers');
+        const pass='disposable archive fixture only';
+        await page.fill('#archive-pass',pass);
+        await page.fill('#archive-repeat',pass);
+        const dl=page.waitForEvent('download');
+        await page.click('#archive-export');
+        const bytes=fs.readFileSync(await (await dl).path());
+        assert.equal(bytes.subarray(0,7).toString(),'OWAVI01');
+        assert(!bytes.includes(Buffer.from('@example.org')));
+        await page.setInputFiles('#archive-file',{name:'test.owavi',mimeType:'application/octet-stream',buffer:bytes});
+        await page.fill('#archive-pass',pass);
+        await Promise.all([page.waitForResponse(r=>r.url().includes('data_maintenance/archive') && r.ok()),page.click('#archive-preview')]);
+        await page.waitForFunction(()=>/Déjà présents|Already present/.test(document.getElementById('archive-status').textContent));
+        assert(!await page.locator('#archive-restore').isVisible());
+        await page.fill('#archive-pass',pass+'X');
+        await page.click('#archive-preview');
+        await page.waitForFunction(()=>/non confirmée|not confirmed/.test(document.getElementById('archive-status').textContent));
+        assert(!await page.locator('#archive-restore').isVisible());
+        assert.deepEqual(errors,[]);
+        console.log('PASS: selected customer delete control and encrypted archive round trip with wrong-passphrase refusal');
+    } finally {await browser.close();}
+})().catch(err=>{console.error(err);process.exit(1);});
