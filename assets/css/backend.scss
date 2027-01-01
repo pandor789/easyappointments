@@ -773,6 +773,14 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
     .rdv-row strong { font-weight: 600; }
     .rdv-when { border-left: 3px solid #bbc9d4; padding-left: .85rem; font-variant-numeric: tabular-nums; }
     .rdv-upcoming .rdv-when { border-color:#086ee6; }
+    .rdv-delivery { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:.45rem; }
+    .rdv-mail-status { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .55rem;
+        padding:.3rem .65rem; border-radius:.55rem; background:#edf3fb; color:#254a70; font-size:.86rem;
+        small { font-size:.77rem; color:inherit; }
+        &[data-state="accepted"] { background:#e2f5ee; color:#105a46; }
+        &[data-state="paused"], &[data-state="uncertain"], &[data-state="no_address"], &[data-state="profile"],
+        &[data-state="disabled"], &[data-state="started"] { background:#fff0d9; color:#794407; }
+    }
     .rdv-extra { grid-column: 1/-1; border-radius: .75rem; background: #edf4fc; padding: 1rem; white-space: pre-wrap; }
     .rdv-extra p { margin: .25rem 0; }
     .rdv-actions { gap: .4rem; }

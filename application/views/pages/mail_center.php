@@ -13,6 +13,9 @@ $labels = [
     'local_delete'=>$t('Suppression locale','Local removal'),
     'waived'=>$t('Sans envoi · dérogation confirmée','Explicitly skipped'),
     'external'=>$t('Test externe','External test'),
+    'resend'=>$t('Renvoi de confirmation','Resent confirmation'),
+    'disabled'=>$t('Notifications désactivées','Notifications off'),
+    'no_address'=>$t('Adresse absente ou invalide','Missing or invalid address'),
     'customer'=>$t('Client','Customer'), 'provider'=>$t('Prestataire','Provider'),
     'secretary'=>$t('Secrétariat','Secretary'), 'admin'=>'Admin',
     'create'=>$t('Création','Booking'), 'update'=>$t('Modification','Change'),
@@ -79,6 +82,13 @@ $results = [
 </div>
 <?php require APPPATH.'views/components/rdv_operations.php'; ?>
 <section class="mail-panel">
+<?php if (!$m['workers']['notifications']['enabled']): ?>
+<div class="alert alert-warning" id="rdv-queue-paused">
+<strong><?= $t('File d’envoi en pause','Mail queue paused') ?></strong>
+<p class="my-1"><?= $t('Les tests SMTP fonctionnent indépendamment. Les notifications en attente ne partiront pas automatiquement. Vérifiez la liste avant de reprendre les envois.','SMTP tests work independently. Pending notifications will stay queued. Review pending jobs before resuming.') ?></p>
+<a href="#rdv-jobs"><?= $t('Gérer la file dans Tâches automatiques','Manage queued delivery in Automatic tasks') ?></a>
+</div>
+<?php endif; ?>
 <h4><?= $t('État des notifications','Notification status') ?></h4>
 <div class="mail-meta">
 <div><?= $t('Dernier passage de la tâche','Last worker completion') ?><b><?= $m['last'] ? gmdate('d/m/Y H:i:s',$m['last']).' UTC' : $t('Aucun passage observé','No run observed') ?></b></div>

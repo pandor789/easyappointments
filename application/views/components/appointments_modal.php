@@ -26,6 +26,8 @@
             <div class="modal-body">
                 <div class="modal-message alert d-none"></div>
 
+                <section id="rdv-resend-panel" hidden tabindex="-1" aria-live="polite"
+                         class="rounded border bg-light p-3 mb-3 text-break"></section>
                 <form>
                     <fieldset>
                         <h5 class="mb-3 fw-light"><?= lang('appointment_details_title') ?></h5>
@@ -361,6 +363,11 @@
                 <?php if (can('delete', PRIV_APPOINTMENTS)): ?>
                     <button type="button" id="delete-appointment-in-modal" class="btn btn-outline-danger d-none">
                         <i class="fas fa-trash me-2"></i><?= lang('delete') ?>
+                    </button>
+                <?php endif; ?>
+                <?php if (can('edit', PRIV_APPOINTMENTS)): ?>
+                    <button id="rdv-resend" type="button" class="btn btn-outline-primary" hidden>
+                        <i class="fas fa-envelope me-2" aria-hidden="true"></i><?= config('language')==='french'?'Renvoyer la confirmation':'Resend confirmation' ?>
                     </button>
                 <?php endif; ?>
                 <button class="btn btn-outline-secondary" data-bs-dismiss="modal">

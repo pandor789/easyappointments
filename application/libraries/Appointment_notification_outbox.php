@@ -1,6 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
 require_once APPPATH . 'libraries/Move_history.php';
+require_once __DIR__.'/Appointment_delivery.php';
 
 /**
  * Latest appointment notification wins. Persisted in the same transaction as
@@ -104,6 +105,17 @@ class Appointment_notification_outbox
         } finally {
             Caldav_journal::unlock();
         }
+    }
+
+    public static function companySettings(): array
+    {
+        $company_color = setting('company_color');
+        return [
+            'company_name' => setting('company_name'), 'company_link' => setting('company_link'),
+            'company_email' => setting('company_email'),
+            'company_color' => !empty($company_color) && $company_color != DEFAULT_COMPANY_COLOR ? $company_color : null,
+            'date_format' => setting('date_format'), 'time_format' => setting('time_format'),
+        ];
     }
 
     private static function update(int $id, array $fields, int $now): void
@@ -231,13 +243,8 @@ class Appointment_notification_outbox
                     }
                     $service = $CI->services_model->find((int) $appointment['id_services']);
                     $customer = $CI->customers_model->find((int) $appointment['id_users_customer']);
-                    $company_color = setting('company_color');
-                    $settings = [
-                        'company_name' => setting('company_name'), 'company_link' => setting('company_link'),
-                        'company_email' => setting('company_email'),
-                        'company_color' => !empty($company_color) && $company_color != DEFAULT_COMPANY_COLOR ? $company_color : null,
-                        'date_format' => setting('date_format'), 'time_format' => setting('time_format'),
-                    ];
+                    $settings = self::companySettings();
+                    $claims = Appointment_delivery::claims($job,$customer,$provider);
                 } catch (Throwable $e) {
                     self::update($id, ['state' => 'waiting', 'verified_at' => null], $now);
                     log_message('error', 'Appointment notification verification failed for ' . $id . ': ' . get_class($e));
@@ -245,7 +252,7 @@ class Appointment_notification_outbox
                 }
                 // Persist claim before external side effect. Never send a stale snapshot.
                 $moveId = (int)($job['move_id']??0);
-                if ($moveId) {
+                if ($moveId && !isset($claims['customer'])) {
                     $recipient = Move_history::recipientState((int)$appointment['id_users_customer']);
                     Move_history::state($moveId,$recipient==='waiting'?'sending':$recipient);
                 }
@@ -254,7 +261,8 @@ class Appointment_notification_outbox
                     $sent = $sender ? $sender($job, $appointment) :
                         ($job['kind'] === 'delete' ?
                             $CI->notifications->send_appointment_deleted_now($appointment, $service, $provider, $customer, $settings, $job['reason'] ?? '') :
-                            $CI->notifications->send_appointment_saved_now($appointment, $service, $provider, $customer, $settings, (bool) $job['manage_mode'], $moveId));
+                            $CI->notifications->send_appointment_saved_now($appointment, $service, $provider, $customer, $settings, (bool) $job['manage_mode'], $moveId,null,$claims));
+                    if (array_diff($claims,['accepted'])) $sent=false;
                     self::update($id, $sent ? ['state' => 'sent', 'snapshot' => null, 'reason' => null] :
                         ['state' => 'uncertain'], $now);
                 } catch (Throwable $e) {

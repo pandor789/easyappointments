@@ -24,6 +24,7 @@ on:
       - lab/rdv-operations-v14
       - lab/rdv-smtp-v15
       - lab/rdv-sender-v16
+      - lab/rdv-resend-v17
 permissions:
   contents: read
 jobs:

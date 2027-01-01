@@ -94,7 +94,138 @@ App.Components.AppointmentsModal = (function () {
             }).always(() => { if (control) $(control).prop('disabled', false); });
     }
 
+    const mailText = (fr,en) => lang('delete') === 'Supprimer' ? fr : en;
+    function deliveryLabel(state) {
+        const labels = {
+            none:['Aucune trace','No record'], paused:['File en pause','Queue paused'],
+            profile:['Relais à configurer','Configure relay'], waiting:['En attente','Waiting'],
+            verified:['En attente d’envoi','Queued'], sending:['Envoi en cours','Sending'],
+            started:['Non confirmé','Unconfirmed'], accepted:['Transmis au relais','Submitted to relay'],
+            uncertain:['À vérifier','Check delivery'], no_address:['Adresse absente ou invalide','Missing or invalid address'],
+            disabled:['Notifications désactivées','Notifications off'], superseded:['Envoi abandonné','Superseded'],
+            recent:['Renvoi récent · attendre une minute','Recently resent · wait a minute'],
+            past:['Rendez-vous déjà commencé','Appointment already started'],
+            stale:['Le rendez-vous ou l’envoi a changé. Actualisez avant de confirmer.','Booking or delivery changed. Refresh before confirming.'],
+            conflict:['Vérifiez le lien Baïkal ou le conflit avant de confirmer.','Check the Baikal link or conflict first.'],
+            busy:['Envoi ou annulation en cours','Delivery or cancellation in progress'],
+            access:['Rendez-vous indisponible ou accès refusé','Booking unavailable or access denied'],
+        };
+        return mailText(...(labels[state] || ['Vérifiez le journal avant tout nouvel essai.','Check the mail log before retrying.']));
+    }
+
+    function setupConfirmation() {
+        const button=document.getElementById('rdv-resend');
+        const panel=document.getElementById('rdv-resend-panel');
+        if (!button || !panel) return;
+        const t=mailText, modal=$appointmentsModal[0], form=modal.querySelector('form');
+        let baseline, serial=0, changed=false;
+        const digest=()=>JSON.stringify(Array.from(form.querySelectorAll('input,textarea,select')).map(f=>[f.id,f.value,f.checked]));
+        const put=(tag,value,cls='',parent=panel)=>{
+            const element=document.createElement(tag);
+            element.className=cls;
+            element.textContent=value;
+            parent.append(element);
+            return element;
+        };
+        const targetName=role=>role==='customer'?t('Client','Customer'):t('Prestataire','Provider');
+        const show=message=>{
+            panel.hidden=false;
+            panel.replaceChildren();
+            put('strong',message,'d-block mb-2');
+            $appointmentsModal.find('.modal-body').scrollTop(0);
+            panel.focus({preventScroll:true});
+        };
+        async function request(data) {
+            const response=await fetch(App.Utils.Url.siteUrl('calendar/resend_confirmation'),{
+                method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+                headers:{'X-Requested-With':'XMLHttpRequest'},
+                body:new URLSearchParams({csrf_token:vars('csrf_token'),appointment_id:$appointmentId.val(),...data})
+            });
+            const payload=await response.json();
+            if (!response.ok || !payload.success) throw new Error(payload.error);
+            return payload;
+        }
+        async function preview() {
+            const seq=++serial;
+            button.disabled=true;
+            show(t('Lecture du rendez-vous enregistré…','Reading saved booking…'));
+            try {
+                const data=await request({action:'preview'});
+                if(seq!==serial) return;
+                show(t('Renvoyer la confirmation','Resend confirmation')+' · '+data.service);
+                put('div',data.start+' – '+data.end.slice(11,16)+' · '+data.timezone,'mb-2');
+                if(data.block) {put('p',deliveryLabel(data.block),'text-danger'); return;}
+                if(data.pending) put('p',t('Une notification attend dans la file. Le renvoi remplace l’envoi en attente pour chaque destinataire choisi.','A notification is queued. A resend replaces queued mail for each selected recipient.'),'small mb-2');
+                const choices=[];
+                for (const role of ['customer','provider']) {
+                    const status=data.targets[role];
+                    const label=put('label','','d-flex gap-2 align-items-start border rounded p-2 mb-2 bg-white');
+                    const box=put('input','','form-check-input flex-shrink-0',label);
+                    box.type='checkbox'; box.value=role; box.disabled=status.eligibility!=='ready';
+                    choices.push(box);
+                    const description=put('span','','text-break',label);
+                    put('b',targetName(role)+' · '+(status.email||'—'),'d-block',description);
+                    const last=status.last?' · '+t('Dernière trace','Last record')+' '+status.last+' UTC':'';
+                    const reason=box.disabled && status.eligibility!==status.state?' · '+deliveryLabel(status.eligibility):'';
+                    put('small',deliveryLabel(status.state)+last+reason,'d-block',description);
+                }
+                const send=put('button',t('Envoyer la confirmation','Send confirmation'),'btn btn-primary');
+                send.type='button'; send.id='rdv-resend-send'; send.disabled=true;
+                for (const box of choices) box.onchange=()=>{send.disabled=!choices.some(c=>c.checked);};
+                const dismiss=put('button',t('Fermer','Close'),'btn btn-light ms-2');
+                dismiss.type='button'; dismiss.onclick=()=>{panel.hidden=true; button.focus();};
+                send.onclick=async()=>{
+                    if (seq!==serial || digest()!==baseline) {show(t('Enregistrez les modifications avant le renvoi.','Save changes before resending.')); return;}
+                    const selected=choices.filter(c=>c.checked && !c.disabled);
+                    if(!selected.length || send.disabled) return;
+                    const audience=selected.length===2?'both':selected[0].value;
+                    send.disabled=button.disabled=true;
+                    choices.forEach(c=>{c.disabled=true;});
+                    dismiss.disabled=true;
+                    try {
+                        const reply=await request({action:'send',audience,token:data.token});
+                        if(seq!==serial) return;
+                        show(t('Résultat du renvoi','Resend result'));
+                        for (const [role,state] of Object.entries(reply.result)) {
+                            put('div',targetName(role)+' · '+deliveryLabel(state),state==='accepted'?'text-success':'text-danger');
+                        }
+                        put('small',t('La réception finale dépend de la messagerie du destinataire.','Final delivery depends on the recipient’s mail service.'),'d-block mt-2');
+                    } catch(error) {
+                        if(seq===serial) show(deliveryLabel(error.message));
+                    } finally {
+                        if(seq===serial) button.disabled=false;
+                    }
+                };
+            } catch(error) {
+                if(seq===serial) show(deliveryLabel(error.message));
+            } finally { if(seq===serial) button.disabled=false; }
+        }
+        $appointmentsModal.on('show.bs.modal',()=>{
+            serial++; panel.hidden=true; panel.replaceChildren();
+            button.hidden=!Number($appointmentId.val()); button.disabled=false; changed=false; baseline=digest();
+        }).on('shown.bs.modal',()=>{ baseline=digest(); }).on('hidden.bs.modal',()=>{
+            serial++; panel.hidden=true; panel.replaceChildren();
+            if(changed) $reloadAppointments.trigger('click');
+        });
+        button.onclick=()=>{
+            if(!Number($appointmentId.val())) return;
+            if(digest()===baseline) {preview();return;}
+            if(window.confirm(t('Enregistrer les modifications sans envoi automatique, puis choisir les destinataires de la confirmation ?',
+                'Save changes without automatic mail, then choose recipients for the confirmation?'))) {
+                const seq=++serial;
+                const current=digest();
+                $saveAppointment.triggerHandler('click',[()=>{
+                    if(seq!==serial) return;
+                    changed=true; baseline=current;
+                    if(current===digest()) preview();
+                    else show(t('D’autres modifications restent à enregistrer.','Additional changes remain unsaved.'));
+                }]);
+            }
+        };
+    }
+
     function addEventListeners() {
+        setupConfirmation();
         const $delete = $('#delete-appointment-in-modal');
         $appointmentsModal.on('show.bs.modal', () => {
             $delete.toggleClass('d-none', !Number($appointmentId.val()) || !vars('privileges')?.appointments?.delete);
@@ -118,7 +249,7 @@ App.Components.AppointmentsModal = (function () {
          *
          * Stores the appointment changes or inserts a new appointment depending on the dialog mode.
          */
-        $saveAppointment.on('click', () => {
+        $saveAppointment.on('click', (event, afterSilentSave) => {
             // Before doing anything the appointment data need to be validated.
             if (!App.Components.AppointmentsModal.validateAppointmentForm()) {
                 return;
@@ -176,7 +307,12 @@ App.Components.AppointmentsModal = (function () {
             }
 
             // Define success callback.
-            const successCallback = () => {
+            const successCallback = (response) => {
+                if (typeof afterSilentSave === 'function') {
+                    if (response?.success) afterSilentSave();
+                    else errorCallback();
+                    return;
+                }
                 // Display success message to the user.
                 App.Layouts.Backend.displayNotification(lang('appointment_saved'));
 
@@ -223,6 +359,10 @@ App.Components.AppointmentsModal = (function () {
                     );
                 };
 
+                if (typeof afterSilentSave === 'function' && isUpdate) {
+                    save(false);
+                    return;
+                }
                 App.Utils.Message.show(
                     isUpdate ? lang('appointment_update') : lang('new_appointment_title'),
                     isUpdate ? lang('notify_users_on_update_question') : lang('notify_users_on_create_question'),
@@ -719,5 +859,6 @@ App.Components.AppointmentsModal = (function () {
         resetModal,
         validateAppointmentForm,
         cancelAppointment,
+        deliveryLabel,
     };
 })();

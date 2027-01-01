@@ -2027,6 +2027,64 @@ class Baikal_acceptance extends EA_Controller
             && $after===Rdv_operations::row(),'One-off SMTP test modified jobs, sender or calendar.');
         $this->passed('Sender-only settings and one external test via isolated Mailpit without touching workers or bookings');
         $this->passed('SMTP activation: encrypted settings, local Mailpit self-probe, dedicated sender and independent worker controls');
+        // A paused scheduler still permits a targeted, explicitly confirmed resend.
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $manualId=$newLocal('r','before-resend@example.org');
+        $manual=$this->appointments_model->find($manualId);
+        $manualKey=['id'=>$manualId];
+        $cid=(int)$manual['id_users_customer'];
+        $this->providers_model->set_setting((int)$pid,'notifications','1');
+        setting(['customer_notifications'=>'1']);
+        Rdv_operations::write(['notifications'=>0]);
+        Appointment_notification_outbox::enqueue($manual,'save',false);
+        $resend='calendar/resend_confirmation';
+        $previewMail=fn()=>$post($resend,['action'=>'preview','appointment_id'=>$manualId]);
+        $sendMail=fn($plan,$role)=>['action'=>'send','appointment_id'=>$manualId,'token'=>$plan['token'],'audience'=>$role,
+            'email'=>'ignored@example.org'];
+        $startIn=count($inbox());
+        $originalCalendar=$this->events();
+        $plan=$previewMail();
+        $listMail=fn()=>$post('calendar/provider_agenda',['provider_id'=>$pid,'search'=>(string)$manualId])['rows'][0];
+        $line=$listMail();
+        $this->verify($plan['pending'] && $plan['targets']['customer']['state']==='paused' &&
+            $line['delivery']['provider']['state']==='paused' && !str_contains(json_encode($line),'@') &&
+            ($this->webGet)($resend)->getStatusCode()===405 &&
+            ($this->guardedPost)($resend,['action'=>'preview','appointment_id'=>$blocked])->getStatusCode()===403,
+            'Resend preview, privacy, method or unavailability restriction failed.');
+        $this->db->update('users',['email'=>'after-resend@example.org'],['id'=>$cid]);
+        $this->verify(($this->guardedPost)($resend,$sendMail($plan,'customer'))->getStatusCode()===409 &&
+            count($inbox())===$startIn,'Stale customer address was used.');
+        $plan=$previewMail();
+        $this->db->update('appointments',['start_datetime'=>$this->day(32,'11:00:00'),'end_datetime'=>$this->day(32,'11:30:00')],$manualKey);
+        $this->verify(($this->guardedPost)($resend,$sendMail($plan,'both'))->getStatusCode()===409,'Stale time accepted.');
+        Appointment_notification_outbox::enqueue($this->appointments_model->find($manualId),'save',true);
+        $plan=$previewMail();
+        $payload=$sendMail($plan,'customer');
+        $sent=$post($resend,$payload);
+        $this->verify($sent['result']===['customer'=>'accepted'] &&
+            ($this->guardedPost)($resend,$payload)->getStatusCode()===409 && count($inbox())===$startIn+1 &&
+            array_column($inbox()[0]['To'],'Address')===['after-resend@example.org'] &&
+            $listMail()['delivery']['customer']['state']==='accepted','Wrong destination, replay or missing accepted badge.');
+        $plan=$previewMail();
+        $this->verify($plan['targets']['customer']['eligibility']==='recent' &&
+            $post($resend,$sendMail($plan,'provider'))['result']===['provider'=>'accepted'] &&
+            count($inbox())===$startIn+2,'Provider-only resend expanded its audience or failed.');
+        $this->verify(!$this->db->get_where('rdv_operations',['id'=>1])->row()->notifications &&
+            !str_contains($job($manualId)['snapshot'],'@') && $originalCalendar===$this->events(),
+            'Resend changed a task, stored contact details or touched Baikal.');
+        Rdv_operations::write(['notifications'=>1]);
+        $tick=time();
+        Appointment_notification_outbox::process($tick);
+        Appointment_notification_outbox::process($tick+31);
+        $this->verify($job($manualId)['state']==='sent' && $this->db->where('appointment_id',$manualId)
+            ->where_in('audience',['provider','customer'])->count_all_results('mail_attempts')===2,
+            'Resumed queue repeated manually submitted envelopes.');
+        $bothId=$newLocal('w','both-resend@example.org');
+        $pack=$post($resend,['appointment_id'=>$bothId,'action'=>'preview']);
+        $res=$post($resend,['appointment_id'=>$bothId,'action'=>'send','token'=>$pack['token'],'audience'=>'both']);
+        $this->verify($res['result']===['customer'=>'accepted','provider'=>'accepted'],'Dual resend failed.');
+        $this->passed('Resend: paused queue, saved email and time, separate audiences, both, no replay, no duplicate on resume, private list and no DAV write');
         $this->customers_model->save($customer);
         $this->remove($forged.'.ics');
         $this->unavailabilities_model->delete($blocked);

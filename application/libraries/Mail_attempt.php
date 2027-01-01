@@ -16,6 +16,15 @@ final class Mail_attempt
         return (int)$db->insert_id();
     }
 
+    /** A skipped recipient is not a successful SMTP handoff. */
+    public static function skipped(int $id,string $kind,string $role,?int $staff,string $state): void
+    {
+        if (!get_instance()->db->insert('mail_attempts',['appointment_id'=>$id,'kind'=>$kind,
+            'audience'=>$role,'staff_id'=>$staff,'state'=>$state,'created_at'=>gmdate('Y-m-d H:i:s')])) {
+            throw new RuntimeException('Cannot record skipped notification.');
+        }
+    }
+
     public static function finish(int $id, callable $send): void
     {
         $ok = false;

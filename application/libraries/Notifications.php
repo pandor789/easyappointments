@@ -80,8 +80,11 @@ class Notifications
         array $settings,
         bool $manage_mode = false,
         int $moveId = 0,
+        ?string $resend = null,
+        array $claims = [],
     ): bool {
-        if (!empty($appointment['is_unavailability'])) return true;
+        if (!empty($appointment['is_unavailability'])) return $resend===null;
+        $delivered = false;
         $failed = false;
         try {
             $current_language = config('language');
@@ -91,13 +94,18 @@ class Notifications
 
             $provider_link = trusted_site_url('calendar/reschedule/' . $appointment['hash']);
 
-            $ics_stream = $this->CI->ics_file->get_stream($appointment, $service, $provider, $customer);
+            $ics_stream = $resend==='provider' && !empty($provider['settings']['caldav_sync']) ? '' :
+                $this->CI->ics_file->get_stream($appointment, $service, $provider, $customer);
 
             // Notify customer.
             $send_customer =
                 filter_var($customer['email']??'',FILTER_VALIDATE_EMAIL) && filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN);
 
-            if ($send_customer === true) {
+            if (!$send_customer && !$resend && !isset($claims['customer'])) {
+                Mail_attempt::skipped((int)$appointment['id'],$manage_mode?'update':'create','customer',null,
+                    filter_var($customer['email']??'',FILTER_VALIDATE_EMAIL)?'disabled':'no_address');
+            }
+            if ($send_customer === true && !isset($claims['customer']) && (!$resend || $resend==='customer')) {
                 config(['language' => $customer['language']]);
                 $this->CI->lang->load('translations');
                 $subject = $manage_mode ? lang('appointment_details_changed') : lang('appointment_booked');
@@ -105,7 +113,7 @@ class Notifications
 
                 try {
                     if ($moveId) Move_history::state($moveId,'started',true);
-                    Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'customer', null,
+                    Mail_attempt::deliver((int)$appointment['id'], ($resend ? 'resend' : ($manage_mode ? 'update' : 'create')), 'customer', null,
                         fn() => $this->CI->email_messages->send_appointment_saved(
                             $appointment,
                             $provider,
@@ -119,6 +127,7 @@ class Notifications
                             $ics_stream,
                             $customer['timezone'],
                         ));
+                    $delivered = true;
                     if ($moveId) Move_history::state($moveId,'accepted');
                 } catch (Throwable $e) {
                     if ($moveId) Move_history::state($moveId,'uncertain');
@@ -128,19 +137,23 @@ class Notifications
             }
 
             // Notify provider.
-            $send_provider = !empty($provider['email']) && filter_var(
+            $send_provider = filter_var($provider['email']??'',FILTER_VALIDATE_EMAIL) && filter_var(
                 $this->CI->providers_model->get_setting($provider['id'], 'notifications'),
                 FILTER_VALIDATE_BOOLEAN,
             );
 
-            if ($send_provider === true) {
+            if (!$send_provider && !$resend && !isset($claims['provider'])) {
+                Mail_attempt::skipped((int)$appointment['id'],$manage_mode?'update':'create','provider',(int)$provider['id'],
+                    filter_var($provider['email']??'',FILTER_VALIDATE_EMAIL)?'disabled':'no_address');
+            }
+            if ($send_provider === true && !isset($claims['provider']) && (!$resend || $resend==='provider')) {
                 config(['language' => $provider['language']]);
                 $this->CI->lang->load('translations');
                 $subject = $manage_mode ? lang('appointment_details_changed') : lang('appointment_added_to_your_plan');
                 $message = $manage_mode ? '' : lang('appointment_link_description');
 
                 try {
-                    Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'provider', (int)$provider['id'],
+                    Mail_attempt::deliver((int)$appointment['id'], ($resend ? 'resend' : ($manage_mode ? 'update' : 'create')), 'provider', (int)$provider['id'],
                         fn() => $this->CI->email_messages->send_appointment_saved(
                             $appointment,
                             $provider,
@@ -156,11 +169,15 @@ class Notifications
                             !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                             $provider['timezone'],
                         ));
+                    $delivered = true;
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to provider', $appointment['id'] ?? null);
                 }
             }
+
+            // Explicit resend never expands to other audiences or changes an appointment.
+            if ($resend!==null) return $delivered && !$failed;
 
             // Notify admins.
             $admins = $this->CI->admins_model->get();

@@ -295,6 +295,34 @@ class Calendar extends EA_Controller
         $this->load->view('pages/calendar');
     }
 
+    /** Preview and explicitly confirm a single saved EA appointment. Never accept a recipient address. */
+    public function resend_confirmation(): void
+    {
+        method('post');
+        $this->output->set_header('Cache-Control: no-store, private');
+        $input=$this->input->post(null,false);
+        $id=filter_var($input['appointment_id']??null,FILTER_VALIDATE_INT);
+        if (!$id || $id<1 || !session('user_id') || cannot('edit',PRIV_APPOINTMENTS) ||
+            cannot('view',PRIV_APPOINTMENTS) ||
+            !in_array(session('role_slug'),[DB_SLUG_ADMIN,DB_SLUG_PROVIDER,DB_SLUG_SECRETARY],true)) {
+            json_response(['success'=>false,'error'=>'access'],403); return;
+        }
+        try {
+            Caldav_journal::lock();
+            try {
+                $data=Appointment_delivery::handle($id,$input);
+            } finally { Caldav_journal::unlock(); }
+            json_response(['success'=>true]+$data);
+        } catch (DomainException $e) {
+            $code=$e->getMessage();
+            if (!in_array($code,['access','stale','past','conflict','busy','invalid'],true)) $code='invalid';
+            json_response(['success'=>false,'error'=>$code],$code==='access'?403:409);
+        } catch (Throwable $e) {
+            log_message('error','Confirmation check failed for '.$id.': '.get_class($e));
+            json_response(['success'=>false,'error'=>'unknown'],422);
+        }
+    }
+
     /** List all EA appointments with no date horizon. Scope is checked on every request. */
     public function provider_agenda(): void
     {

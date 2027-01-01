@@ -55,6 +55,22 @@ document.addEventListener('DOMContentLoaded', () => {
             pair('',who || t('Client','Customer'),a.owavi_organisation || 'N° '+a.id),
             pair('',a.service,[a.status,a.owavi_organisation?'N° '+a.id:''].filter(Boolean).join(' · ')),
             actions,info);
+        const delivery = node('div','rdv-delivery');
+        for (const role of ['customer','provider']) {
+            const current=a.delivery?.[role];
+            if (!current) continue;
+            const label=App.Components.AppointmentsModal.deliveryLabel;
+            const name=role==='customer'?t('Client','Customer'):t('Prestataire','Provider');
+            const badge=node('span','rdv-mail-status',name+' · '+label(current.state));
+            badge.dataset.state=current.state;
+            if (current.last) {
+                const time=node('small','',current.last.slice(0,16)+' UTC');
+                if(current.previous!==current.state) time.textContent=label(current.previous)+' · '+time.textContent;
+                badge.append(time);
+            }
+            delivery.append(badge);
+        }
+        item.insertBefore(delivery,info);
         const view = node('button','btn btn-light rdv-view',t('Consulter','View'));
         view.type = 'button';
         view.setAttribute('aria-controls',info.id);

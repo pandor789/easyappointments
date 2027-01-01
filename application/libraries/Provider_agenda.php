@@ -52,11 +52,12 @@ final class Provider_agenda
             $this->db->order_by("CASE WHEN a.start_datetime > $safeNow THEN 0 ELSE 1 END ASC", '', false)
                 ->order_by("CASE WHEN a.start_datetime > $safeNow THEN a.start_datetime END ASC", '', false);
         }
-        $rows = $this->db->select('a.id, a.start_datetime, a.end_datetime, a.status, a.owavi_organisation, c.first_name, c.last_name, s.name AS service')
+        $rows = $this->db->select('a.id, a.start_datetime, a.end_datetime, a.status, a.owavi_organisation, c.first_name, c.last_name, c.email AS delivery_email, s.name AS service')
             ->order_by('a.start_datetime', $period === 'future' ? 'ASC' : 'DESC')->order_by('a.id','ASC')
             ->limit(self::PAGE,($page-1)*self::PAGE)->get()->result_array();
         foreach ($rows as &$row) $row['future'] = $row['start_datetime'] > $now;
         unset($row);
+        Appointment_delivery::annotate($rows,$p);
         return compact('counts','rows','page','pages') + ['provider'=>$id, 'timezone'=>$p['timezone']];
     }
 
