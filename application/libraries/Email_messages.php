@@ -302,7 +302,8 @@ class Email_messages
         $from_address = $get('from_address') ?: setting('company_email');
         $reply_to_address = $get('reply_to') ?: setting('company_email');
 
-        $php_mailer->setFrom($from_address, $from_name);
+        // With managed SMTP, never let a configurable header replace the authenticated MAIL FROM.
+        $php_mailer->setFrom($from_address, $from_name, ($profile['relay']??'')!=='yunohost');
         $php_mailer->addReplyTo($reply_to_address);
 
         if ($recipient_email) {

@@ -12,6 +12,7 @@ $labels = [
     'local_only'=>$t('Action locale · aucun envoi associé à cette ligne','Local action · no mail for this entry'),
     'local_delete'=>$t('Suppression locale','Local removal'),
     'waived'=>$t('Sans envoi · dérogation confirmée','Explicitly skipped'),
+    'external'=>$t('Test externe','External test'),
     'customer'=>$t('Client','Customer'), 'provider'=>$t('Prestataire','Provider'),
     'secretary'=>$t('Secrétariat','Secretary'), 'admin'=>'Admin',
     'create'=>$t('Création','Booking'), 'update'=>$t('Modification','Change'),
@@ -31,6 +32,8 @@ $issues = [
     'account'=>$t('Vérifiez l’adresse de votre compte.','Check your account address.'),
 ];
 $results = [
+    'identity_saved'=>$t('Test accepté par le relais. Expéditeur enregistré, tâches et notifications inchangées.','Relay accepted the test. Sender saved, tasks and notifications unchanged.'),
+    'sender_domain'=>$t('Utilisez une adresse de votre domaine autorisé ou l’adresse technique proposée.','Use your permitted sender domain or the technical address shown.'),
     'activated'=>$t('Test accepté par le relais. Paramètres enregistrés. Vérifiez la réception et les tâches sélectionnées.','Relay accepted the test. Settings saved. Check your inbox and selected tasks.'),
     'workers'=>$t('Tâches enregistrées. Les changements prennent effet au prochain passage.','Tasks saved. Changes apply on the next timer tick.'),
     'sender'=>$t('Vérifiez les adresses et le nom de l’expéditeur.','Check sender name and addresses.'),
@@ -67,7 +70,7 @@ $results = [
 <a href="<?= e(site_url('mail_center')) ?>" class="btn btn-outline-primary btn-sm"><?= $t('Actualiser','Refresh') ?></a>
 </div>
 <?php if (isset($results[$m['result']])): ?>
-<div id="probe-result" role="status" class="alert <?= in_array($m['result'],['accepted','activated','workers'],true)?'alert-success':'alert-warning' ?>"><?= $results[$m['result']] ?></div>
+<div id="probe-result" role="status" class="alert <?= in_array($m['result'],['accepted','activated','identity_saved','workers'],true)?'alert-success':'alert-warning' ?>"><?= $results[$m['result']] ?></div>
 <?php endif; ?>
 <div class="mail-numbers">
 <div><strong><?= (int)($counts['waiting']??0) ?></strong><?= $labels['waiting'] ?></div>
@@ -101,7 +104,7 @@ $results = [
 <div><?= $t('Authentification SMTP','SMTP authentication') ?><b><?= $smtp['auth']?$t('Activée','Enabled'):$t('Désactivée','Disabled') ?></b></div>
 <div><?= $t('Destinataire du test','Test recipient') ?><b><?= e($smtp['recipient']) ?></b></div>
 </div>
-<p class="mail-hint"><?= $smtp['configured'] ? $t('Profil vérifié · Expéditeur','Verified profile · Sender').' · '.e($smtp['sender']) : $t('Configuration du fichier serveur. Choisissez un expéditeur dédié ci-dessus pour activer la file.','Server file defaults. Select a dedicated sender above to activate queued mail.') ?></p>
+<p class="mail-hint"><?= $smtp['configured'] ? $t('Expéditeur du profil actif','Active profile sender').' · '.e($smtp['sender']) : $t('Profil par défaut. Testez et enregistrez votre expéditeur avant d’activer la file.','Default profile. Test and save your sender before enabling queued delivery.') ?></p>
 <?php if ($smtp['clearAuth']): ?>
 <p class="alert alert-warning"><?= $t('Le relais distant demande une authentification sans chiffrement obligatoire. Vérifiez TLS avant le test.','Authentication to a remote relay without enforced encryption. Check TLS before testing.') ?></p>
 <?php endif; ?>
@@ -113,6 +116,16 @@ $results = [
 <label class="d-block mb-3"><input type="checkbox" class="form-check-input me-2" name="confirm" required value="self"><?= $t('Envoyer un seul e-mail réel à mon compte administrateur, sans traiter la file ni synchroniser les calendriers.','Send one real email to my administrator account without processing the queue or syncing calendars.') ?></label>
 <button type="submit" class="btn btn-primary" id="mail-probe"><?= $t('Tester l’envoi SMTP','Send SMTP test') ?></button>
 </form>
+<details class="mt-3">
+<summary><?= $t('Tester la réception sur une autre boîte','Test delivery to another mailbox') ?></summary>
+<form action="<?= e(site_url('mail_center/probe')) ?>" method="post" class="mt-2" id="rdv-external-probe">
+<input type="hidden" name="csrf_token" value="<?= e(vars('csrf_token')) ?>">
+<label class="d-block"><?= $t('Boîte de test','Test mailbox') ?><input type="email" name="test_recipient" class="form-control" maxlength="254" required autocomplete="off"></label>
+<label class="d-block my-2"><input type="checkbox" class="form-check-input me-2" required name="confirm" value="external"><?= $t('J’ai accès à cette boîte. Envoyer un seul test avec le profil actif, sans données client.','I control this mailbox. Send one test with the active profile and no customer data.') ?></label>
+<button class="btn btn-outline-primary" type="submit"><?= $t('Envoyer le test externe','Send external test') ?></button>
+<small class="d-block mail-hint mt-1"><?= $t('Un test par minute. Contrôlez la réception, le dossier indésirables et les résultats SPF, DKIM et DMARC dans le message reçu.','One test per minute. Check the inbox, spam folder and SPF, DKIM and DMARC results in the received message.') ?></small>
+</form>
+</details>
 <?php endif; ?>
 </section>
 <section class="mail-panel" id="mail-history">

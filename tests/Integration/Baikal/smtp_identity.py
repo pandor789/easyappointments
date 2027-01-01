@@ -76,7 +76,11 @@ def exchange(mode):
                 if raw==b'.\r\n': break
                 lines.append(raw)
             msg = email.message_from_bytes(b''.join(lines),policy=email.policy.default)
-            assert parseaddr(str(msg['From']))==('Gestionnaire de RDV',address)
+            visible={'custom':'agenda@owavi.com','technical':address}.get(mode,'rdv@owavi.com')
+            assert len(msg.get_all('From'))==1
+            assert parseaddr(str(msg['From']))==('Gestionnaire de RDV',visible)
+            assert not msg.get_all('Sender') and not msg.get_all('Bcc')
+            print('ENVELOPE_AND_FROM_OK',mode,address,visible)
             assert parseaddr(str(msg['Reply-To']))[1]=='rdv@owavi.com'
             assert secret.encode() not in b''.join(lines)
             send('250 queued locally')
@@ -88,7 +92,7 @@ def exchange(mode):
     if line: send('221 Bye')
     conn.close()
 
-for mode in ['missing','wrong-host','bad-auth','refused','ok','ok']:
+for mode in ['missing','wrong-host','bad-auth','refused','legacy','ok','custom','technical','ok']:
     if mode!='missing':
         if mode=='ok': secret = secrets.token_urlsafe(24)
         install('wrong.lab.test' if mode=='wrong-host' else 'smtp.lab.test',
@@ -102,6 +106,6 @@ for mode in ['missing','wrong-host','bad-auth','refused','ok','ok']:
             raise
     out=proc.communicate(timeout=10)[0]
     assert secret.encode() not in out
-    expected={'missing':b'REFUSED_MISSING','ok':b'ACCEPTED_SMTP'}.get(mode,b'REFUSED_SMTP')
+    expected={'missing':b'REFUSED_MISSING'}.get(mode,b'ACCEPTED_SMTP' if mode in ('legacy','ok','custom','technical') else b'REFUSED_SMTP')
     assert proc.returncode==0 and expected in out, out[:600]
     print('SMTP_IDENTITY_OK',mode)

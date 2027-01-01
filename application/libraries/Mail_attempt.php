@@ -51,7 +51,7 @@ final class Mail_attempt
     }
 
     /** Serialize only the reservation of an admin probe, not the SMTP call. */
-    public static function reserveProbe(int $admin): ?int
+    public static function reserveProbe(int $admin, bool $external=false): ?int
     {
         $db = get_instance()->db;
         $key = 'ea-mail-' . substr(hash('sha256',$db->database . ':' . $admin),0,40);
@@ -59,7 +59,7 @@ final class Mail_attempt
         try {
             $recent = $db->where('kind','test')->where('staff_id',$admin)
                 ->where('created_at >',gmdate('Y-m-d H:i:s',time()-60))->count_all_results('mail_attempts');
-            return $recent ? null : self::begin(null,'test','admin',$admin);
+            return $recent ? null : self::begin(null,'test',$external?'external':'admin',$admin);
         } finally {
             $db->query('SELECT RELEASE_LOCK(?)',[$key]);
         }

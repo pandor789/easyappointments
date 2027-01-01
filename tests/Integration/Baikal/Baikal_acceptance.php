@@ -2006,6 +2006,26 @@ class Baikal_acceptance extends EA_Controller
             $paused['profile']===$saved['profile'],'Independent pause failed.');
         ($this->guardedPost)($configure,['action'=>'workers','sync'=>'1','outlook'=>'1','notifications'=>'1']);
         $this->verify(count($probes())===$before+1 && Rdv_operations::row()['notifications'],'Task change sent an extra probe.');
+        $baseline=$snapshot();
+        $this->db->where('kind','test')->update('mail_attempts',['created_at'=>gmdate('Y-m-d H:i:s',time()-120)]);
+        $identity=array_replace($input,['scope'=>'identity','sender'=>'updated@example.org','sync'=>'0',
+            'outlook'=>'0','notifications'=>'0','customers'=>'0']);
+        ($this->guardedPost)($configure,$identity);
+        $after=Rdv_operations::row();
+        $this->verify(Rdv_operations::read($after)['from_address']==='updated@example.org' &&
+            $after['sync'] && $after['notifications'] && $after['outlook'] && count($probes())===$before+2,
+            'Saving sender alone altered worker choices.');
+        $this->db->where('kind','test')->update('mail_attempts',['created_at'=>gmdate('Y-m-d H:i:s',time()-120)]);
+        $externalTest=['confirm'=>'external','test_recipient'=>'only-test@example.org'];
+        $this->verify(($this->guardedPost)('mail_center/probe',array_replace($externalTest,['test_recipient'=>'invalid']))->getStatusCode()===400,
+            'Invalid external mailbox accepted.');
+        ($this->guardedPost)('mail_center/probe',$externalTest);
+        ($this->guardedPost)('mail_center/probe',$externalTest);
+        $outside=array_filter($probes(),fn($msg)=>array_column($msg['To'],'Address')===['only-test@example.org'] &&
+            $msg['From']['Address']==='updated@example.org');
+        $this->verify(count($outside)===1 && count($probes())===$before+3 && $baseline===$snapshot()
+            && $after===Rdv_operations::row(),'One-off SMTP test modified jobs, sender or calendar.');
+        $this->passed('Sender-only settings and one external test via isolated Mailpit without touching workers or bookings');
         $this->passed('SMTP activation: encrypted settings, local Mailpit self-probe, dedicated sender and independent worker controls');
         $this->customers_model->save($customer);
         $this->remove($forged.'.ics');

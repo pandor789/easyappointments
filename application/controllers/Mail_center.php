@@ -25,7 +25,8 @@ final class Mail_center extends EA_Controller
     {
         $row = Rdv_operations::row();
         $managed = Ynh_mail::managed();
-        $identity = ['managed'=>$managed,'identity_sender'=>$managed ? Ynh_mail::address() : '',
+        $identity = ['managed'=>$managed,'identity_sender'=>$managed ? Ynh_mail::visibleSender() : '',
+            'envelope'=>$managed ? Ynh_mail::address() : '',
             'identity_reply'=>$managed ? Ynh_mail::reply() : ''];
         try { $profile=Rdv_operations::read($row); $verified=Rdv_operations::verified($row); }
         catch (Throwable $e) { return $identity+['issue'=>$managed?'identity':'locked','smtp'=>false,'security'=>'','auth'=>false,'clearAuth'=>false,'recipient'=>preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']),
@@ -106,15 +107,17 @@ final class Mail_center extends EA_Controller
                     $result = 'save_failed';
                     if (!$this->db->trans_begin()) throw new RuntimeException('Cannot start settings transaction.');
                     try {
-                        Rdv_operations::write($switches+['profile'=>$sealed,'configured_at'=>gmdate('Y-m-d H:i:s')]);
-                        setting(['customer_notifications'=>($input['customers']??'')==='1'?'1':'0']);
+                        $identityOnly = ($input['scope']??'')==='identity';
+                        Rdv_operations::write(['profile'=>$sealed,'configured_at'=>gmdate('Y-m-d H:i:s')]+
+                            ($identityOnly ? [] : $switches));
+                        if (!$identityOnly) setting(['customer_notifications'=>($input['customers']??'')==='1'?'1':'0']);
                         if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException('Cannot save settings.');
                     } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
-                    $result = 'activated';
+                    $result = $identityOnly ? 'identity_saved' : 'activated';
                 }
             }
         } catch (DomainException $e) {
-            $result = in_array($e->getMessage(),['sender','relay','unconfigured'],true)?$e->getMessage():'invalid';
+            $result = in_array($e->getMessage(),['sender','sender_domain','relay','unconfigured'],true)?$e->getMessage():'invalid';
         } catch (Throwable $e) {
             // Do not expose SMTP replies, form inputs or secret material.
         }
@@ -125,16 +128,22 @@ final class Mail_center extends EA_Controller
     public function probe(): void
     {
         if ($this->input->method() !== 'post') show_error('Method not allowed',405);
-        if ($this->input->post('confirm') !== 'self' || $this->transport()['issue'] !== '') {
+        $confirm = $this->input->post('confirm');
+        $external = $confirm==='external';
+        $recipient = $external ? $this->input->post('test_recipient',false) : $this->admin['email'];
+        if (!in_array($confirm,['self','external'],true) || $this->transport()['issue'] !== '' ||
+            !is_string($recipient) || strlen($recipient)>254 || preg_match('/[\x00-\x1F\x7F]/',$recipient) ||
+            !filter_var($recipient,FILTER_VALIDATE_EMAIL)) {
             show_error('SMTP test unavailable',400);
+            return;
         }
-        $id = Mail_attempt::reserveProbe((int)$this->admin['id']);
+        $id = Mail_attempt::reserveProbe((int)$this->admin['id'],$external);
         $result = 'limited';
         if ($id !== null) {
             try {
-                Mail_attempt::finish($id,function () use ($id) {
+                Mail_attempt::finish($id,function () use ($id,$recipient) {
                     $this->load->library('email_messages');
-                    $this->email_messages->send_admin_probe($this->admin['email'],$id);
+                    $this->email_messages->send_admin_probe($recipient,$id);
                 });
                 $result = 'accepted';
             } catch (Throwable $e) {

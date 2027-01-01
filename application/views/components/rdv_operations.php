@@ -33,9 +33,10 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <?php endif; ?>
 <option value="external" <?= !$smtp['local']?'selected':'' ?>><?= $t('Relais SMTP externe','External SMTP relay') ?></option>
 </select></label>
-<p id="rdv-identity" class="mail-hint mt-2" data-sender="<?= e($smtp['identity_sender']) ?>" data-reply="<?= e($smtp['identity_reply']) ?>" hidden>
-<?= $t('Authentification gérée par YunoHost · STARTTLS 587 en local · Aucun mot de passe personnel requis. Les réponses iront à l’adresse indiquée ci-dessous.','YunoHost manages authentication over local STARTTLS 587. No personal password required. Replies go to the address below.') ?>
-</p>
+<div id="rdv-identity" class="mail-hint mt-2" data-sender="<?= e($smtp['identity_sender']) ?>" data-reply="<?= e($smtp['identity_reply']) ?>" <?= $smtp['managed'] && $smtp['local']?'':'hidden' ?>>
+<?= $t('Compte SMTP géré par YunoHost · STARTTLS 587. L’adresse technique reste utilisée pour le transport et les retours d’erreur.','YunoHost manages the SMTP account over STARTTLS 587. The technical address is kept for transport and bounces.') ?>
+<b><?= e($smtp['envelope']) ?></b>
+</div>
 <fieldset id="rdv-remote" class="border-0 p-0" <?= $smtp['local']?'hidden disabled':'' ?>>
 <div class="row g-2 mt-1">
 <label class="col-md-6"><?= $t('Serveur SMTP','SMTP server') ?><input class="form-control" name="host" required placeholder="smtp.example.org" value="<?= $smtp['local']?'':e($smtp['host']) ?>"></label>
@@ -46,16 +47,31 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <small><?= $t('Renseignez de nouveau les identifiants à chaque modification du relais.','Re-enter credentials when changing the relay.') ?></small>
 </fieldset>
 <div class="row g-2 mt-1 mb-3">
-<label class="col-md-6"><?= $t('Adresse d’expédition dédiée','Dedicated sender address') ?><input class="form-control" type="email" name="sender" <?= $smtp['managed'] && $smtp['local']?'readonly':'' ?> required value="<?= e($smtp['sender']) ?>" placeholder="rdv@example.org"></label>
 <label class="col-md-6"><?= $t('Nom affiché','Sender name') ?><input class="form-control" name="sender_name" maxlength="120" value="<?= e($smtp['name']) ?>" placeholder="<?= e(setting('company_name')) ?>"></label>
-<label class="col-12"><?= $t('Réponses · facultatif','Reply to · optional') ?><input class="form-control" name="reply" type="email" value="<?= e($smtp['sender']===$smtp['reply']?'':$smtp['reply']) ?>" placeholder="<?= $t('Par défaut, adresse d’expédition','Defaults to sender') ?>"></label>
+<label class="col-md-6"><?= $t('Adresse visible dans « De »','Visible From address') ?><input class="form-control" type="email" name="sender" maxlength="254" required value="<?= e($smtp['sender']) ?>" placeholder="rdv@example.org"></label>
+<div id="rdv-sender-options" class="col-12 mail-hint" <?= $smtp['managed'] && $smtp['local']?'':'hidden' ?>>
+<?= $t('Utilisez une adresse autorisée du domaine','Use an authorized address on') ?> <b><?= e(substr(strstr($smtp['identity_sender'],'@') ?: '',1)) ?></b>.
+<div class="d-flex flex-wrap gap-2 mt-2">
+<button class="btn btn-sm btn-outline-secondary" type="button" data-rdv-from="<?= e($smtp['identity_sender']) ?>"><?= $t('Adresse par défaut','Default address') ?></button>
+<button class="btn btn-sm btn-outline-secondary" type="button" data-rdv-from="<?= e($smtp['envelope']) ?>"><?= $t('Revenir à l’adresse technique','Restore technical address') ?></button>
+</div></div>
+<label class="col-12"><?= $t('Adresse de réponse · facultatif','Reply address · optional') ?><input class="form-control" name="reply" type="email" maxlength="254" value="<?= e($smtp['reply']) ?>" placeholder="<?= $t('Par défaut, adresse visible','Defaults to visible sender') ?>"></label>
+</div>
+<div class="p-3 mb-3 bg-light rounded" id="rdv-sender-preview" aria-live="polite">
+<small class="mail-hint"><?= $t('Aperçu du message','Message preview') ?></small>
+<div><span><?= $t('De','From') ?></span> · <strong id="rdv-preview-name"></strong> <span id="rdv-preview-from"></span></div>
+<div><?= $t('Répondre à','Reply to') ?> · <span id="rdv-preview-reply"></span></div>
 </div>
 <h4><?= $t('Après réussite du test','After a successful test') ?></h4>
 <?php $checks(true); ?>
 <label class="d-block mt-3"><input type="checkbox" class="form-check-input me-2" name="customers" value="1" <?= (!$smtp['managed'] && !$smtp['configured']) || $m['enabled']?'checked':'' ?>><?= $t('Activer les notifications clients dans les paramètres de réservation','Enable customer notifications in booking settings') ?></label>
 <p class="mail-hint mt-2"><?= $t('Les tâches sélectionnées reprendront les opérations en attente pour tous les prestataires connectés. La synchronisation peut écrire dans Baïkal, même si le calendrier est partagé. Outlook reste en lecture seule.', 'Selected tasks resume pending work for all connected providers. Sync can write to shared Baikal calendars. Outlook remains read-only.') ?></p>
 <label class="d-block mb-3"><input type="checkbox" class="form-check-input me-2" required name="confirm" value="self"><?= $t('Envoyer le test à mon compte administrateur','Send test to my administrator account') ?> (<?= e($smtp['recipient']) ?>)</label>
-<button class="btn btn-primary" type="submit"><?= $t('Tester et activer','Test and activate') ?></button>
+<div class="d-flex flex-wrap gap-2">
+<button class="btn btn-primary" type="submit" name="scope" value="identity"><?= $t('Tester et enregistrer l’expéditeur','Test and save sender') ?></button>
+<button class="btn btn-outline-primary" type="submit" name="scope" value="all"><?= $t('Tester et activer les tâches choisies','Test and activate selected tasks') ?></button>
+</div>
+<small class="d-block mail-hint mt-2"><?= $t('Le premier bouton conserve les tâches et notifications actuelles. Les réglages du relais et de l’expéditeur sont enregistrés après acceptation du test.','The first button leaves tasks and notifications unchanged. Relay and sender settings are saved once the test is accepted.') ?></small>
 </form>
 </details>
 </section>

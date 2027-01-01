@@ -24,7 +24,7 @@ final class Rdv_operations
     public static function seal(array $profile): string
     {
         if (($profile['relay']??'')==='yunohost') {
-            $profile = array_intersect_key($profile,array_flip(['relay','from_name','reply_to']));
+            $profile = array_intersect_key($profile,array_flip(['relay','from_address','from_name','reply_to']));
         }
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         return base64_encode($nonce.sodium_crypto_secretbox(json_encode($profile,JSON_THROW_ON_ERROR),$nonce,self::key()));
@@ -60,8 +60,13 @@ final class Rdv_operations
     {
         $mode = $input['relay']??'';
         if ($mode==='local' && Ynh_mail::managed()) throw new DomainException('relay');
-        $sender = $mode==='yunohost' ? Ynh_mail::address() : trim($input['sender']??'');
-        $reply = trim($input['reply']??'') ?: ($mode==='yunohost' ? Ynh_mail::reply() : $sender);
+        foreach (['sender','sender_name','reply'] as $field) {
+            $value = $input[$field]??'';
+            if (!is_string($value) || preg_match('/[\x00-\x1F\x7F]/',$value)) throw new DomainException('sender');
+        }
+        $sender = trim($input['sender']??'');
+        if ($mode==='yunohost') $sender = Ynh_mail::visibleSender($sender);
+        $reply = trim($input['reply']??'') ?: $sender;
         $name = trim($input['sender_name']??'');
         if (!filter_var($sender,FILTER_VALIDATE_EMAIL) || !filter_var($reply,FILTER_VALIDATE_EMAIL) ||
             preg_match('/[\r\n\x00]/',$name) || strlen($name)>120 ||

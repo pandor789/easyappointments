@@ -20,6 +20,23 @@ final class Ynh_mail
         return self::ACCOUNT.'@'.$domain;
     }
 
+    /** The verified transport account is independent of the RFC 5322 From header.
+     * Legacy ~ynh25 profiles have no from_address. Never borrow OWAVI's domain on another installation.
+     */
+    public static function visibleSender(?string $value=null): string
+    {
+        $technical = self::address();
+        $default = $technical==='easyappointments-lab@rdv-test.owavi.com' ? 'rdv@owavi.com' : $technical;
+        $value ??= $default;
+        if ($value===$technical) return $technical;
+        $domain = explode('@',$default,2)[1];
+        if (strlen($value)>254 || !filter_var($value,FILTER_VALIDATE_EMAIL) ||
+            !preg_match('/^[a-zA-Z0-9._+%-]+@'.preg_quote($domain,'/').'$/iD',$value)) {
+            throw new DomainException('sender_domain');
+        }
+        return $value;
+    }
+
     public static function reply(): string
     {
         return self::address() === 'easyappointments-lab@rdv-test.owavi.com' ? 'rdv@owavi.com' : (string)setting('company_email');
@@ -43,7 +60,8 @@ final class Ynh_mail
 
     public static function profile(array $settings=[]): array
     {
-        [$sender, $peer] = self::identity();
+        [, $peer] = self::identity();
+        $sender = self::visibleSender($settings['from_address']??null);
         return ['relay'=>'yunohost','protocol'=>'smtp','from_address'=>$sender,
             'from_name'=>($settings['from_name']??'') ?: 'Gestionnaire de RDV',
             'reply_to'=>($settings['reply_to']??'') ?: self::reply(),

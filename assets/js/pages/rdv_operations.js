@@ -1,28 +1,38 @@
 document.addEventListener('DOMContentLoaded', () => {
     const mode = document.getElementById('rdv-relay-mode');
     const remote = document.getElementById('rdv-remote');
-    if (!mode || !remote) return;
     const identity = document.getElementById('rdv-identity');
-    const form = mode.form.elements;
-    let externalSender = mode.value === 'external' ? form.sender.value : '';
+    const options = document.getElementById('rdv-sender-options');
+    if (!mode || !remote || !identity || !options) return;
+    const fields = mode.form.elements;
+    const drafts = new Map();
+    let previous = mode.value;
+    function preview() {
+        const sender = fields.sender.value.trim();
+        document.getElementById('rdv-preview-name').textContent = fields.sender_name.value.trim() ||
+            (mode.value === 'yunohost' ? 'Gestionnaire de RDV' : fields.sender_name.placeholder);
+        document.getElementById('rdv-preview-from').textContent = sender ? '<' + sender + '>' : '—';
+        document.getElementById('rdv-preview-reply').textContent = fields.reply.value.trim() || sender || '—';
+    }
     function refresh() {
-        if (identity) {
-            const managed = mode.value === 'yunohost';
-            identity.hidden = !managed;
-            if (managed) {
-                if (!form.sender.readOnly) externalSender = form.sender.value;
-                form.sender.value = identity.dataset.sender;
-                if (!form.reply.value) form.reply.value = identity.dataset.reply;
-                if (!form.sender_name.value) form.sender_name.value = 'Gestionnaire de RDV';
-            } else if (form.sender.readOnly) {
-                form.sender.value = externalSender;
-            }
-            form.sender.readOnly = managed;
+        const managed = mode.value === 'yunohost';
+        if (previous !== mode.value) {
+            drafts.set(previous, [fields.sender.value, fields.reply.value, fields.sender_name.value]);
+            const defaults = managed ? [identity.dataset.sender, identity.dataset.reply, 'Gestionnaire de RDV'] : ['', '', ''];
+            [fields.sender.value, fields.reply.value, fields.sender_name.value] = drafts.get(mode.value) || defaults;
+            previous = mode.value;
         }
+        options.hidden = identity.hidden = !managed;
         remote.disabled = remote.hidden = mode.value !== 'external';
         if (remote.disabled) remote.querySelector('[name=password]').value = '';
+        preview();
     }
-    mode.addEventListener('change',refresh);
+    options.querySelectorAll('[data-rdv-from]').forEach(button => button.addEventListener('click', () => {
+        fields.sender.value = button.dataset.rdvFrom;
+        preview();
+    }));
+    mode.form.addEventListener('input', preview);
+    mode.addEventListener('change', refresh);
     refresh();
-    window.addEventListener('pageshow',refresh);
+    window.addEventListener('pageshow', refresh);
 });
