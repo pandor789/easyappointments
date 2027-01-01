@@ -19,6 +19,9 @@
         </div>
 
         <div id="calendar-actions" class="col-lg-9 text-md-end">
+            <button id="rdv-open" type="button" class="btn btn-light" aria-controls="rdv-list">
+                <i class="fas fa-list-ul me-1" aria-hidden="true"></i> <?= config('language') === 'french' ? 'Liste' : 'List' ?>
+            </button>
             <?php if (vars('calendar_view') === CALENDAR_VIEW_DEFAULT): ?>
                 <button
                     id="enable-sync"
@@ -175,6 +178,7 @@
     </div>
 </div>
 
+<?php component('provider_agenda', ['list_providers'=>vars('list_providers')]); ?>
 <!-- Page Components -->
 
 <?php component('appointments_modal', [
@@ -217,6 +221,7 @@
     <script src="<?= asset_url('assets/js/http/caldav_http_client.js') ?>"></script>
 <?php endif; ?>
 <script src="<?= asset_url('assets/js/pages/calendar.js') ?>"></script>
+<script src="<?= e(asset_url('assets/js/pages/provider_agenda.js',null,false)) ?>"></script>
 
 <?php end_section('scripts'); ?>
 

@@ -1385,13 +1385,22 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($invalid->getStatusCode()>=400 && $stale->getStatusCode()>=400 &&
             $this->appointments_model->find($futureId) && !$job($futureId),'Empty or stale confirmation allowed a delete.');
         $plan=$previewCalendar();
-        $result=$executeCalendar($plan);
-        $this->verify($result['processed']===100 && $result['plan']['batch']>=4 && $result['queued']===$plan['future'],
-            'First chunk did not stop safely or lost a notification.');
-        $replay = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>$plan['phrase']]);
-        $this->verify($replay->getStatusCode()>=400 && $this->appointments_model->find($lastId),'Repeated first batch processed another appointment.');
-        $rest=$executeCalendar($result['plan']);
-        $this->verify(!$rest['plan']['batch'] && !$rest['queued'] && !$this->appointments_model->get(['id'=>$lastId]) &&
+        if (getenv('EA_BROWSER_TEST') === '1') {
+            $this->cache->delete('rate_limit_key_127.0.0.1');
+            $this->cache->delete('rate_limit_tmp_127.0.0.1');
+            passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-provider-agenda.cjs') .
+                ' ' . (int)$pid . ' ' . (int)$futureId . ' ' . ($plan['prior']+$plan['future']) . ' ' . (int)$plan['future'],$exit);
+            $this->verify($exit===0,'Provider agenda browser journey failed.');
+        } else {
+            $result=$executeCalendar($plan);
+            $this->verify($result['processed']===100 && $result['plan']['batch']>=4 && $result['queued']===$plan['future'],
+                'First chunk did not stop safely or lost a notification.');
+            $replay = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>$plan['phrase']]);
+            $this->verify($replay->getStatusCode()>=400 && $this->appointments_model->find($lastId),'Repeated first batch processed another appointment.');
+            $rest=$executeCalendar($result['plan']);
+            $this->verify(!$rest['plan']['batch'] && !$rest['queued'],'Unexpected continuation after last batch.');
+        }
+        $this->verify(!$this->appointments_model->get(['id'=>$lastId]) &&
             !$this->appointments_model->get(['id' => $futureId]) && !$this->appointments_model->get(['id' => $pastId]) &&
             $job($futureId)['kind'] === 'delete' && !$job($pastId) &&
             $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision,
