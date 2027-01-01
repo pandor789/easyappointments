@@ -4,6 +4,9 @@
 $fr = config('language')==='french';
 $t = static fn($f,$e) => $fr ? $f : $e;
 $history = vars('history');
+$moves = $history['moves'];
+$base = 'deleted_appointments?'.($moves?'tab=moves&':'').'page=';
+$slot = static fn($a,$b)=>substr($a,0,10).' · '.substr($a,11,5).' – '.(substr($a,0,10)===substr($b,0,10)?'':substr($b,0,10).' · ').substr($b,11,5);
 $labels = [
     'waiting'=>$t('En attente · aucune tentative','Queued · no attempt'),
     'verified'=>$t('Vérifié · en attente d’envoi','Verified · queued'),
@@ -21,10 +24,41 @@ $labels = [
 <div class="container backend-page py-4" id="deleted-bookings" data-fr="<?= (int)$fr ?>">
     <a class="btn btn-link px-0 mb-2" href="<?= e(site_url('calendar')) ?>">← <?= $t('Calendrier','Calendar') ?></a>
     <div class="d-flex align-items-center gap-3 flex-wrap mb-2">
-        <h3 class="mb-0"><?= $t('Historique des suppressions','Deletion history') ?></h3>
+        <h3 class="mb-0"><?= $t('Historique des rendez-vous','Appointment history') ?></h3>
         <span class="badge rounded-pill bg-primary"><?= (int)$history['total'] ?></span>
-        <a class="btn btn-light ms-auto" href="<?= e(site_url('deleted_appointments?page='.$history['page'])) ?>"><?= $t('Actualiser','Refresh') ?></a>
+        <a class="btn btn-light ms-auto" href="<?= e(site_url($base.$history['page'])) ?>"><?= $t('Actualiser','Refresh') ?></a>
     </div>
+    <nav class="d-flex flex-wrap gap-2 my-3">
+        <a class="btn btn-<?= $moves?'outline-':'' ?>primary" href="<?= e(site_url('deleted_appointments')) ?>"><?= $t('Suppressions','Deletions') ?></a>
+        <a id="rdv-moves" class="btn btn-<?= $moves?'':'outline-' ?>primary" href="<?= e(site_url('deleted_appointments?tab=moves')) ?>"><?= $t('Déplacements','Rescheduled') ?></a>
+    </nav>
+    <?php if ($moves): ?>
+    <p><?= $t('Déplacements reçus de Baïkal, y compris via Thunderbird. Les horaires sont ceux du prestataire. La remise au serveur ne garantit pas la réception.', 'Moves from Baikal, including Thunderbird. Times use the provider’s zone. Submission does not guarantee delivery.') ?></p>
+    <?php if (!$history['records']): ?><p class="card p-4"><?= $t('Aucun déplacement enregistré.','No moves recorded.') ?></p><?php endif; ?>
+    <?php foreach ($history['records'] as $r): $id=(int)$r['appointment_id']; ?>
+    <article data-move="<?= (int)$r['id'] ?>" class="card shadow-sm mb-3 p-3 text-break">
+      <div class="row g-3">
+        <div class="col-lg-3"><strong>#<?= $id ?> · <?= e(trim($r['first_name'].' '.$r['last_name'])) ?></strong>
+          <div><?= e(trim($r['pf'].' '.$r['pl'])) ?></div><small>Baïkal · <?= e($r['changed_at']) ?> UTC</small></div>
+        <div class="col-lg-4">
+          <div><?= $t('Avant','Before') ?> · <?= e($slot($r['old_start'],$r['old_end'])) ?></div>
+          <strong class="text-primary"><?= $t('Après','After') ?> · <?= e($slot($r['new_start'],$r['new_end'])) ?></strong>
+          <div class="small"><?= e($r['timezone']) ?></div>
+        </div>
+        <div class="col-lg-5">
+          <strong class="<?= $r['mail']==='accepted'?'text-success':'' ?>"><?= $t('E-mail client','Customer email') ?> · <?= e($labels[$r['mail']]??'—') ?></strong>
+          <?php if ($r['attempt_at']): ?><div class="small"><?= e($r['attempt_at']) ?> UTC</div><?php endif; ?>
+          <?php if (in_array($r['mail'],['no_address','disabled'],true)): ?>
+            <div class="alert alert-warning mt-2 mb-0"><?= $t('Prévenir le client par un autre moyen.','Notify the customer another way.') ?></div>
+          <?php elseif (in_array($r['mail'],['started','uncertain'],true)): ?>
+            <div><?= $t('Vérifier la remise avant de recontacter le client.','Check delivery before contacting the customer again.') ?></div>
+          <?php endif; ?>
+          <?php if (can('edit',PRIV_SYSTEM_SETTINGS)): ?><a class="small" href="<?= e(site_url('mail_center?appointment='.$id)) ?>#mail-history"><?= $t('Journal des envois','Mail log') ?></a><?php endif; ?>
+        </div>
+      </div>
+    </article>
+    <?php endforeach; ?>
+    <?php else: ?>
     <p><?= $t('Rendez-vous EA annulés depuis Baïkal, y compris via Thunderbird. Une remise au serveur de messagerie ne garantit ni la réception ni la lecture.', 'EA bookings cancelled through Baikal, including Thunderbird. Submission to the mail server does not guarantee delivery or reading.') ?></p>
     <div id="history-result" tabindex="-1" role="status" hidden></div>
     <?php if (!$history['records']): ?>
@@ -100,9 +134,11 @@ $labels = [
     </article>
     <?php endforeach; ?>
     </div>
+    <?php endif; ?>
+    <?php if ($history['pages']>1): ?>
     <nav class="mt-3 d-flex justify-content-center align-items-center gap-3">
         <?php foreach ([-1,1] as $dir): $n=$history['page']+$dir; if ($n<1 || $n>$history['pages']) continue; ?>
-            <a class="btn btn-light" href="<?= e(site_url('deleted_appointments?page='.$n)) ?>"><?= $dir<0?$t('Précédent','Previous'):$t('Suivant','Next') ?></a>
+            <a class="btn btn-light" href="<?= e(site_url($base.$n)) ?>"><?= $dir<0?$t('Précédent','Previous'):$t('Suivant','Next') ?></a>
         <?php endforeach; ?>
         <span><?= (int)$history['page'] ?> / <?= (int)$history['pages'] ?></span>
     </nav>

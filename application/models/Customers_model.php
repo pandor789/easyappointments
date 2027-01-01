@@ -327,6 +327,7 @@ class Customers_model extends EA_Model
             );
         }
 
+        if ($this->db->table_exists('move_history')) $this->db->delete('move_history',['customer_id'=>$customer_id]);
         // Never retain recoverable appointment details after removing a customer.
         if ($this->db->table_exists('cancellation_history')) {
             $this->db->where('customer_id',$customer_id)->update('cancellation_history',['customer_id'=>null,'snapshot'=>null]);

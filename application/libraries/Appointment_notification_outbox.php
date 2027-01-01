@@ -1,5 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
+require_once APPPATH . 'libraries/Move_history.php';
+
 /**
  * Latest appointment notification wins. Persisted in the same transaction as
  * the booking and its DAV intent; email is sent only after two verified reads.
@@ -84,7 +86,11 @@ class Appointment_notification_outbox
                 $snapshot['local_only_cancelled'] = true;
                 $snapshot['id_caldav_calendar'] = null;
             }
+            if (!empty($previous['move_id']) && in_array($previous['state'],['waiting','verified'],true)) {
+                Move_history::state((int)$previous['move_id'],'superseded');
+            }
             $values = [
+                'move_id'=>null,
                 'provider_id' => $appointment['id_users_provider'], 'source_key' => $source, 'revision' => $revision,
                 'kind' => $kind, 'manage_mode' => (int) $manage,
                 'snapshot' => $snapshot ? json_encode($snapshot, JSON_THROW_ON_ERROR) : null,
@@ -205,6 +211,7 @@ class Appointment_notification_outbox
                 $live = $db->get_where('appointments', ['id' => $id])->row_array();
                 if (($job['kind'] === 'delete' && $live) ||
                     ($job['kind'] === 'save' && (!$live || Caldav_journal::localHash($live) !== $job['revision']))) {
+                    Move_history::state((int)($job['move_id']??0),'superseded');
                     self::update($id, ['state' => 'superseded', 'snapshot' => null, 'reason' => null], $now);
                     continue;
                 }
@@ -237,12 +244,17 @@ class Appointment_notification_outbox
                     continue;
                 }
                 // Persist claim before external side effect. Never send a stale snapshot.
+                $moveId = (int)($job['move_id']??0);
+                if ($moveId) {
+                    $recipient = Move_history::recipientState((int)$appointment['id_users_customer']);
+                    Move_history::state($moveId,$recipient==='waiting'?'sending':$recipient);
+                }
                 self::update($id, ['state' => 'sending'], $now);
                 try {
                     $sent = $sender ? $sender($job, $appointment) :
                         ($job['kind'] === 'delete' ?
                             $CI->notifications->send_appointment_deleted_now($appointment, $service, $provider, $customer, $settings, $job['reason'] ?? '') :
-                            $CI->notifications->send_appointment_saved_now($appointment, $service, $provider, $customer, $settings, (bool) $job['manage_mode']));
+                            $CI->notifications->send_appointment_saved_now($appointment, $service, $provider, $customer, $settings, (bool) $job['manage_mode'], $moveId));
                     self::update($id, $sent ? ['state' => 'sent', 'snapshot' => null, 'reason' => null] :
                         ['state' => 'uncertain'], $now);
                 } catch (Throwable $e) {

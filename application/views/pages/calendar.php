@@ -136,7 +136,7 @@
                 </label>
                 <?php if (can('edit', PRIV_SYSTEM_SETTINGS) && can('edit', PRIV_USERS)): ?>
             <?php if (session('role_slug')===DB_SLUG_ADMIN && can('view', PRIV_CUSTOMERS)): ?>
-            <a class="btn btn-sm btn-outline-primary" href="<?= e(site_url('deleted_appointments')) ?>"><i class="fas fa-history me-1" aria-hidden="true"></i><?= $t('Historique des suppressions','Deletion history') ?></a>
+            <a class="btn btn-sm btn-outline-primary" href="<?= e(site_url('deleted_appointments')) ?>"><i class="fas fa-history me-1" aria-hidden="true"></i><?= $t('Historique des rendez-vous','Appointment history') ?></a>
             <?php endif; ?>
                     <a class="btn btn-sm btn-outline-secondary ms-lg-auto" href="<?= site_url('caldav_settings') ?>#ea-subscription">
                         <i class="fas fa-calendar-alt me-1"></i><?= $t('Abonnement ICS', 'ICS subscription') ?>

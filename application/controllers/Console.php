@@ -13,6 +13,7 @@
 
 use Jsvrcek\ICS\Exception\CalendarEventException;
 
+require_once APPPATH . 'libraries/Rdv_operations.php';
 require_once __DIR__ . '/Google.php';
 require_once __DIR__ . '/Caldav.php';
 
@@ -179,13 +180,30 @@ class Console extends EA_Controller
         response(json_encode($rows, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
     }
 
+    /** Systemd wakes up automatically. Only tasks enabled by the administrator run. */
+    public function scheduled(string $name = ''): void
+    {
+        if (!isset(Rdv_operations::WORKERS[$name])) throw new InvalidArgumentException('Unknown task.');
+        $control = Rdv_operations::row();
+        if (!$control) return;
+        touch(FCPATH.'storage/cache/rdv-'.$name.'-tick.stamp');
+        if (empty($control[$name])) return;
+        switch ($name) {
+            case 'sync': $this->sync(); break;
+            case 'outlook': $this->outlook_sync(); break;
+            case 'notifications':
+                if (empty($control['profile'])) throw new RuntimeException('Select a verified relay first.');
+                $this->appointment_notifications();
+                break;
+        }
+    }
+
     /** Execute the durable email worker frequently (e.g. every 15 seconds). */
     public function appointment_notifications(): void
     {
-        // A newly installed LAB uses a deliberately unreachable SMTP hostname.
-        // Leave the queue untouched until the administrator configures a relay.
-        $host = strtolower(trim((string)config('smtp_host'), " .\t\n\r"));
-        if (config('protocol') === 'smtp' && ($host === '' || str_ends_with($host, '.invalid'))) {
+        $profile = Rdv_operations::read(Rdv_operations::row());
+        $host = strtolower(trim((string)($profile['smtp_host'] ?? config('smtp_host')), " .\t\n\r"));
+        if (($profile['protocol'] ?? config('protocol')) === 'smtp' && ($host === '' || str_ends_with($host, '.invalid'))) {
             fwrite(STDERR, "SMTP relay not configured. Notification queue left untouched.\n");
             exit(1);
         }

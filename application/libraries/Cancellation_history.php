@@ -47,6 +47,7 @@ final class Cancellation_history
         $id = (int)$row['appointment_id'];
         if ($db->where('id',$id)->count_all_results('appointments')) throw new RuntimeException('ID still active.');
         $key = ['appointment_id'=>$id,'provider_id'=>$row['provider_id'],'source_key'=>$row['source_key']];
+        $db->delete('move_history',['appointment_id'=>$id]);
         $db->delete('mail_attempts',['appointment_id'=>$id]);
         $db->delete('appointment_notification_outbox',['appointment_id'=>$id]);
         $db->where_in('reason',['remote_cancel_confirmed','deleted_resource_reappeared'])->delete('caldav_journal',$key);

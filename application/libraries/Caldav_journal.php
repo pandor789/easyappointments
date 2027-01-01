@@ -782,6 +782,7 @@ class Caldav_journal
                 return;
             }
             $model = $local['is_unavailability'] ? $CI->unavailabilities_model : $CI->appointments_model;
+            $beforeMove = $local;
             $local['start_datetime'] = $event['start_datetime'];
             $local['end_datetime'] = $event['end_datetime'];
             $local['id_caldav_calendar'] = $state['uid'];
@@ -789,11 +790,15 @@ class Caldav_journal
                 $local['notes'] = '';
                 $local['location'] = '';
             }
-            self::atomicRemote(function () use ($model, $local, $provider, $remote) {
+            self::atomicRemote(function () use ($model, $local, $provider, $remote, $beforeMove) {
                 $model->save($local);
                 self::ack($provider, $local, $remote['etag']);
                 if (!$local['is_unavailability']) {
-                    Appointment_notification_outbox::enqueue($local, 'save', true);
+                    if ($beforeMove['start_datetime']!==$local['start_datetime'] || $beforeMove['end_datetime']!==$local['end_datetime']) {
+                        Move_history::record($provider,$beforeMove,$local);
+                    } else {
+                        Appointment_notification_outbox::enqueue($local,'save',true);
+                    }
                 }
             });
         } finally {

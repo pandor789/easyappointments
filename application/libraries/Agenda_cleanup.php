@@ -409,6 +409,8 @@ final class Agenda_cleanup
                 return $job['kind']==='delete' && (int)($data['id_users_customer']??0)===$customerId;
             });
         }
+        if ($customerId) $db->where('customer_id',$customerId);
+        $moveCount = (int)$db->count_all_results('move_history');
         $pending = $uncertain = 0;
         $mail = [];
         foreach ($jobs as $job) {
@@ -422,7 +424,7 @@ final class Agenda_cleanup
             'customers'=>count($customers), 'count'=>$agenda['count'], 'prior'=>$agenda['prior'],
             'future'=>$agenda['count']-$agenda['prior'], 'pending'=>$pending, 'uncertain'=>$uncertain,
             'mirrors'=>$agenda['mirrors'], 'legacy'=>$agenda['legacy'], 'preserved'=>$agenda['preserved'],
-            'queue'=>count($jobs), 'history'=>count($history),
+            'queue'=>count($jobs), 'history'=>count($history)+$moveCount,
             'phrase'=>($customers || $agenda['count'] || $jobs || $history) ?
                 (config('language') === 'french' ? 'TOUT EFFACER' : 'ERASE ALL') : null,
         ];

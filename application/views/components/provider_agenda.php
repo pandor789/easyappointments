@@ -8,7 +8,7 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
     <header class="rdv-header">
         <div><a id="rdv-back" class="btn btn-link" href="<?= e(site_url(vars('calendar_view') === CALENDAR_VIEW_TABLE ? 'calendar?view=table' : 'calendar')) ?>"><i class="fas fa-arrow-left me-2" aria-hidden="true"></i><?= $t('Retour à l’agenda','Back to calendar') ?></a>
             <?php if (session('role_slug')===DB_SLUG_ADMIN && can('view', PRIV_CUSTOMERS)): ?>
-            <a class="btn btn-sm btn-outline-primary" href="<?= e(site_url('deleted_appointments')) ?>"><i class="fas fa-history me-1" aria-hidden="true"></i><?= $t('Historique des suppressions','Deletion history') ?></a>
+            <a class="btn btn-sm btn-outline-primary" href="<?= e(site_url('deleted_appointments')) ?>"><i class="fas fa-history me-1" aria-hidden="true"></i><?= $t('Historique des rendez-vous','Appointment history') ?></a>
             <?php endif; ?>
             <h1 id="rdv-heading" tabindex="-1"><?= $t('Liste des rendez-vous','Appointment list') ?></h1></div>
         <label for="rdv-provider"><?= lang('provider') ?>

@@ -21,6 +21,7 @@ $labels = [
     'waiting'=>$t('En attente','Waiting'), 'verified'=>$t('Vérification en cours','Verifying'),
 ];
 $issues = [
+    'locked'=>$t('Profil SMTP illisible. Saisissez de nouveau les réglages.','Cannot read the SMTP profile. Re-enter settings.'),
     'protocol'=>$t('Le transport actif est différent de SMTP.','SMTP is not the active transport.'),
     'host'=>$t('Le serveur ou le port SMTP est absent, invalide ou neutralisé.','SMTP host or port missing, invalid or disabled.'),
     'security'=>$t('Mode de chiffrement à vérifier.','Check encryption mode.'),
@@ -29,6 +30,14 @@ $issues = [
     'account'=>$t('Vérifiez l’adresse de votre compte.','Check your account address.'),
 ];
 $results = [
+    'activated'=>$t('Test accepté par le relais. Paramètres enregistrés. Vérifiez la réception et les tâches sélectionnées.','Relay accepted the test. Settings saved. Check your inbox and selected tasks.'),
+    'workers'=>$t('Tâches enregistrées. Les changements prennent effet au prochain passage.','Tasks saved. Changes apply on the next timer tick.'),
+    'sender'=>$t('Vérifiez les adresses et le nom de l’expéditeur.','Check sender name and addresses.'),
+    'relay'=>$t('Vérifiez le nom du serveur, le chiffrement et les identifiants.','Check hostname, encryption and credentials.'),
+    'invalid'=>$t('Configuration impossible. Réglages inchangés.','Could not save settings.'),
+    'probe_failed'=>$t('Test non confirmé. Vérifiez le relais, ses identifiants et les adresses autorisées. Réglages inchangés.','Test not confirmed. Check relay, login and authorized sender. Settings unchanged.'),
+    'save_failed'=>$t('Test transmis, mais enregistrement non confirmé.','Test submitted, but settings not confirmed.'),
+    'unconfigured'=>$t('Testez et activez un relais pour démarrer la file.','Test and activate a relay before starting the queue.'),
     'accepted'=>$t('Test transmis au relais SMTP. Vérifiez la réception dans votre boîte.','Test submitted to SMTP. Check your inbox.'),
     'limited'=>$t('Un test a déjà été demandé. Attendez une minute entre deux essais.','Wait one minute between test requests.'),
     'uncertain'=>$t('Remise non confirmée. Vérifiez votre boîte et le relais avant un nouvel essai.','Submission unconfirmed. Verify the inbox and relay before retrying.'),
@@ -57,13 +66,14 @@ $results = [
 <a href="<?= e(site_url('mail_center')) ?>" class="btn btn-outline-primary btn-sm"><?= $t('Actualiser','Refresh') ?></a>
 </div>
 <?php if (isset($results[$m['result']])): ?>
-<div id="probe-result" role="status" class="alert <?= $m['result']==='accepted'?'alert-success':'alert-warning' ?>"><?= $results[$m['result']] ?></div>
+<div id="probe-result" role="status" class="alert <?= in_array($m['result'],['accepted','activated','workers'],true)?'alert-success':'alert-warning' ?>"><?= $results[$m['result']] ?></div>
 <?php endif; ?>
 <div class="mail-numbers">
 <div><strong><?= (int)($counts['waiting']??0) ?></strong><?= $labels['waiting'] ?></div>
 <div><strong><?= (int)($counts['verified']??0)+(int)($counts['sending']??0) ?></strong><?= $t('En traitement','In progress') ?></div>
 <div class="<?= empty($counts['uncertain'])?'':'flag' ?>"><strong><?= (int)($counts['uncertain']??0) ?></strong><?= $labels['uncertain'] ?></div>
 </div>
+<?php require APPPATH.'views/components/rdv_operations.php'; ?>
 <section class="mail-panel">
 <h4><?= $t('État des notifications','Notification status') ?></h4>
 <div class="mail-meta">
@@ -71,7 +81,7 @@ $results = [
 <div><?= $t('E-mails clients','Customer emails') ?><b><?= $m['enabled']?$t('Activés','Enabled'):$t('Désactivés','Disabled') ?></b>
 <a class="small" href="<?= e(site_url('booking_settings')) ?>"><?= $t('Paramètres de réservation','Booking settings') ?></a></div>
 </div>
-<?php if (!$m['last'] || time()-$m['last']>120): ?>
+<?php if ($m['workers']['notifications']['enabled'] && (!$m['last'] || time()-$m['last']>120)): ?>
 <p class="alert alert-warning mt-3 mb-0"><?= $t('Aucun passage récent détecté. Vérifiez le minuteur de notification avant de compter sur les envois.','No recent run detected. Check the notification timer before relying on delivery.') ?></p>
 <?php endif; ?>
 <?php if ($m['pending']): ?>
@@ -90,7 +100,7 @@ $results = [
 <div><?= $t('Authentification SMTP','SMTP authentication') ?><b><?= $smtp['auth']?$t('Activée','Enabled'):$t('Désactivée','Disabled') ?></b></div>
 <div><?= $t('Destinataire du test','Test recipient') ?><b><?= e($smtp['recipient']) ?></b></div>
 </div>
-<p class="mail-hint"><?= $t('Le serveur utilise application/config/email.php. Les identifiants restent sur le serveur.','The server reads application/config/email.php. Credentials stay on the server.') ?></p>
+<p class="mail-hint"><?= $smtp['configured'] ? $t('Profil vérifié · Expéditeur','Verified profile · Sender').' · '.e($smtp['sender']) : $t('Configuration du fichier serveur. Choisissez un expéditeur dédié ci-dessus pour activer la file.','Server file defaults. Select a dedicated sender above to activate queued mail.') ?></p>
 <?php if ($smtp['clearAuth']): ?>
 <p class="alert alert-warning"><?= $t('Le relais distant demande une authentification sans chiffrement obligatoire. Vérifiez TLS avant le test.','Authentication to a remote relay without enforced encryption. Check TLS before testing.') ?></p>
 <?php endif; ?>
@@ -128,3 +138,7 @@ $results = [
 </section>
 </div></div></div>
 <?php end_section('content'); ?>
+
+<?php section('scripts'); ?>
+<script src="<?= e(asset_url('assets/js/pages/rdv_operations.js',null,false)) ?>"></script>
+<?php end_section('scripts'); ?>

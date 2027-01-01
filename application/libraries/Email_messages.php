@@ -15,6 +15,8 @@ use PHPMailer\PHPMailer\Exception;
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\SMTP;
 
+require_once APPPATH . 'libraries/Rdv_operations.php';
+
 /**
  * Email messages library.
  *
@@ -242,15 +244,15 @@ class Email_messages
     }
 
     /** Uses the same sender and SMTP credentials, without touching appointments or the queue. */
-    public function send_admin_probe(string $address, int $number): void
+    public function send_admin_probe(string $address, int $number, ?array $candidate = null): void
     {
-        if (config('protocol') !== 'smtp' || !filter_var($address, FILTER_VALIDATE_EMAIL)) {
+        if (!filter_var($address, FILTER_VALIDATE_EMAIL)) {
             throw new RuntimeException('Invalid SMTP test configuration.');
         }
         $fr = config('language') === 'french';
         $body = $fr ? 'Test de messagerie demandé depuis votre compte administrateur. Aucun rendez-vous ne sera créé.'
             : 'Mail test requested from your administrator account. No appointment will be created.';
-        $mailer = $this->get_php_mailer($address, 'Gestionnaire de RDV · Test SMTP #' . $number, $body);
+        $mailer = $this->get_php_mailer($address, 'Gestionnaire de RDV · Test SMTP #' . $number, $body, $candidate);
         $mailer->Timeout = 12;
         if (!$mailer->send()) throw new RuntimeException('SMTP handoff not confirmed.');
     }
@@ -270,6 +272,7 @@ class Email_messages
         ?string $recipient_email = null,
         ?string $subject = null,
         ?string $html = null,
+        ?array $candidate = null,
     ): PHPMailer {
         $php_mailer = new PHPMailer(true);
 
@@ -277,19 +280,26 @@ class Email_messages
         // Never expose SMTP dialogue or credentials in browser responses or worker output.
         $php_mailer->SMTPDebug = SMTP::DEBUG_OFF;
 
-        if (config('protocol') === 'smtp') {
+        $profile = $candidate ?? Rdv_operations::read(Rdv_operations::row());
+        $get = static fn($key)=>$profile[$key] ?? config($key);
+        if ($get('protocol') === 'smtp') {
             $php_mailer->isSMTP();
-            $php_mailer->Host = config('smtp_host');
-            $php_mailer->SMTPAuth = config('smtp_auth');
-            $php_mailer->Username = config('smtp_user');
-            $php_mailer->Password = config('smtp_pass');
-            $php_mailer->SMTPSecure = config('smtp_crypto');
-            $php_mailer->Port = config('smtp_port');
+            $php_mailer->Host = (string)$get('smtp_host');
+            $php_mailer->SMTPAuth = (bool)$get('smtp_auth');
+            $php_mailer->Username = (string)$get('smtp_user');
+            $php_mailer->Password = (string)$get('smtp_pass');
+            $php_mailer->SMTPSecure = (string)$get('smtp_crypto');
+            $php_mailer->Port = (int)$get('smtp_port');
+            $php_mailer->Timeout = 12;
+            // Do not negotiate opportunistic TLS against a certificate issued for the public mail hostname on loopback.
+            if ($php_mailer->Host==='127.0.0.1' && !$php_mailer->SMTPAuth && !$php_mailer->SMTPSecure) {
+                $php_mailer->SMTPAutoTLS = false;
+            }
         }
 
-        $from_name = config('from_name') ?: setting('company_name');
-        $from_address = config('from_address') ?: setting('company_email');
-        $reply_to_address = config('reply_to') ?: setting('company_email');
+        $from_name = $get('from_name') ?: setting('company_name');
+        $from_address = $get('from_address') ?: setting('company_email');
+        $reply_to_address = $get('reply_to') ?: setting('company_email');
 
         $php_mailer->setFrom($from_address, $from_name);
         $php_mailer->addReplyTo($reply_to_address);

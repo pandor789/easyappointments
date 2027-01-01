@@ -72,14 +72,32 @@ final class Deleted_appointments extends EA_Controller
     public function index(): void
     {
         method('get');
-        $total = (int)$this->db->count_all('cancellation_history');
+        $moves = $this->input->get('tab')==='moves';
+        $table = $moves ? 'move_history' : 'cancellation_history';
+        $total = (int)$this->db->count_all($table);
         $pages = max(1,(int)ceil($total/self::PAGE));
         $page = min($pages,max(1,(int)$this->input->get('page')));
-        $rows = $this->db->order_by('cancelled_at','DESC')->order_by('appointment_id','DESC')
-            ->get('cancellation_history',self::PAGE,($page-1)*self::PAGE)->result_array();
-        $records = array_map(fn($row)=>$this->describe($row),$rows);
-        html_vars(['page_title'=>config('language')==='french'?'Historique des suppressions':'Deletion history',
-            'active_menu'=>PRIV_APPOINTMENTS,'history'=>compact('records','page','pages','total'),
+        if ($moves) {
+            $records = $this->db->select('m.*, c.first_name, c.last_name, p.first_name AS pf, p.last_name AS pl, q.state AS queue_state')
+                ->from('move_history m')->join('users c','c.id=m.customer_id','left')->join('users p','p.id=m.provider_id','left')
+                ->join('appointment_notification_outbox q','q.move_id=m.id AND q.appointment_id=m.appointment_id','left')
+                ->order_by('m.id','DESC')->limit(self::PAGE,($page-1)*self::PAGE)->get()->result_array();
+            foreach ($records as &$move) {
+                if (in_array($move['mail'],['waiting','sending'],true)) {
+                    $move['mail'] = match($move['queue_state']) {
+                        'waiting','verified','superseded','sending' => $move['queue_state'],
+                        null => 'superseded', default => 'uncertain',
+                    };
+                }
+            }
+            unset($move);
+        } else {
+            $rows = $this->db->order_by('cancelled_at','DESC')->order_by('appointment_id','DESC')
+                ->get('cancellation_history',self::PAGE,($page-1)*self::PAGE)->result_array();
+            $records = array_map(fn($row)=>$this->describe($row),$rows);
+        }
+        html_vars(['page_title'=>config('language')==='french'?'Historique des rendez-vous':'Appointment history',
+            'active_menu'=>PRIV_APPOINTMENTS,'history'=>compact('records','page','pages','total','moves'),
             'user_display_name'=>$this->accounts->get_user_display_name(session('user_id'))]);
         $this->load->view('pages/deleted_appointments');
     }

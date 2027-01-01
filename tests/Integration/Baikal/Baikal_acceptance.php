@@ -1191,6 +1191,17 @@ class Baikal_acceptance extends EA_Controller
             str_contains((string) $mirror->SUMMARY, $customer['first_name']) &&
             !isset($mirror->ATTENDEE) && !isset($mirror->ORGANIZER) && !isset($mirror->VALARM),
             'DAV mirror title or invitation isolation failed.');
+        $moves = fn()=>$this->db->where('appointment_id',$remoteId)->order_by('id','ASC')->get('move_history')->result_array();
+        $this->db->update('users',['email'=>''],['id'=>$customer['id']]);
+        $this->move($remoteHref,$this->day(27,'12:00:00'),$this->day(27,'12:30:00'));
+        $this->sync();
+        $this->sync();
+        $log=(string)($this->webGet)('deleted_appointments',['tab'=>'moves'])->getBody();
+        $this->verify(count($moves())===1 && $moves()[0]['mail']==='no_address' &&
+            $moves()[0]['old_start']===$this->day(27,'10:00:00') && $moves()[0]['new_start']===$this->day(27,'12:00:00') &&
+            str_contains($log,'data-move="'.$moves()[0]['id'].'"') && !str_contains($log,$remoteUid) &&
+            (str_contains($log,'another way') || str_contains($log,'autre moyen')), 'Missing contact guidance or duplicate move history.');
+        $this->db->update('users',['email'=>$customer['email']],['id'=>$customer['id']]);
         $this->move($remoteHref, $this->day(27, '14:00:00'), $this->day(27, '14:30:00'));
         $this->sync();
         $this->verify($this->appointments_model->find($remoteId)['start_datetime'] === $this->day(27, '14:00:00') &&
@@ -1204,6 +1215,11 @@ class Baikal_acceptance extends EA_Controller
         Appointment_notification_outbox::process($t + 200);
         Appointment_notification_outbox::process($t + 230);
         $this->verify($job($remoteId)['state'] === 'sent' && count($messages()) > $beforeMove && $customerCount() === $beforeMoveCustomer + 1, 'External move did not send its email.');
+        $this->verify(count($moves())===2 && $moves()[0]['mail']==='superseded' &&
+            $moves()[1]['mail']==='accepted' && $moves()[1]['attempt_at'] && $moves()[1]['old_start']===$this->day(27,'12:00:00') &&
+            $moves()[1]['new_start']===$this->day(27,'14:00:00') && $job($remoteId)['move_id']==$moves()[1]['id'],
+            'Delivery outcome attributed to wrong displacement.');
+        $this->passed('Baikal move history: old/new slots, no-address guidance, no duplicate, one customer SMTP receipt for latest change');
         $this->remove($remoteHref);
         $beforeDelete = count($messages());
         $beforeDeleteCustomer = $customerCount();
@@ -1302,7 +1318,7 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($this->appointments_model->find($restoredId)['id_caldav_calendar']!==$remoteUid &&
             !$this->caldav_sync->get_event_revision($this->provider,$remoteUid),'Restoration reused old DAV identity.');
         $eraseHistory($remoteId);
-        $this->verify(!$historyRow($remoteId) && !$job($remoteId) && !Caldav_journal::row($this->provider,$remoteId) &&
+        $this->verify(!$moves() && !$historyRow($remoteId) && !$job($remoteId) && !Caldav_journal::row($this->provider,$remoteId) &&
             !$this->db->where('appointment_id',$remoteId)->count_all_results('mail_attempts') &&
             $this->appointments_model->find($restoredId),'Purge damaged restored appointment or left delivery data.');
         $this->appointments_model->delete($restoredId);
@@ -1957,6 +1973,40 @@ class Baikal_acceptance extends EA_Controller
             count($inbox())===$mailBefore+1 && $this->unavailabilities_model->find($blocked) &&
             $this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag')===$etag,'Global customer deletion failed.');
         $this->passed('Customers: one confirmation for all, missing address, mail waived, external resource unchanged');
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        require_once APPPATH.'libraries/Rdv_operations.php';
+        $configure = 'mail_center/configure';
+        $input = ['action'=>'activate','sender'=>'rdv-ci@example.org','sender_name'=>'Gestionnaire',
+            'relay'=>'local','sync'=>'1','notifications'=>'1','outlook'=>'1','customers'=>'1','confirm'=>'self'];
+        $this->verify(($this->webGet)($configure)->getStatusCode()===405 &&
+            ($this->guardedPost)($configure,array_replace($input,['confirm'=>'']))->getStatusCode()===400,
+            'Invalid method or missing activation confirmation accepted.');
+        ($this->guardedPost)($configure,array_replace($input,['relay'=>'external','host'=>'127.0.0.1','security'=>'none']));
+        $this->verify(!Rdv_operations::row()['profile'],'Unsafe settings persisted.');
+        $ext=Rdv_operations::candidate(array_replace($input,['relay'=>'external','host'=>'smtp.example.org','security'=>'tls',
+            'username'=>'rdv-ci','password'=>'fixture-password-only']));
+        $blob=Rdv_operations::seal($ext);
+        $this->verify($ext['smtp_crypto']==='tls' && $ext['smtp_port']===587 &&
+            !str_contains($blob,'fixture-password-only') && Rdv_operations::read(['profile'=>$blob])===$ext,'External SMTP profile failed.');
+        $this->db->where('kind','test')->update('mail_attempts',['created_at'=>gmdate('Y-m-d H:i:s',time()-120)]);
+        $before=count($probes());
+        $test=($this->guardedPost)($configure,$input+['email'=>'unwanted@example.invalid','host'=>'remote.example.org']);
+        $saved=Rdv_operations::row();
+        $profile=Rdv_operations::read($saved);
+        $this->verify(in_array($test->getStatusCode(),[302,303],true) && $profile && $profile['smtp_host']==='127.0.0.1' &&
+            $profile['smtp_port']===1025 && $profile['from_address']===$input['sender'] && !str_contains($saved['profile'],$input['sender']) &&
+            $saved['sync'] && $saved['outlook'] && $saved['notifications'] && count($probes())===$before+1,
+            'SMTP test/activation failed: '.(int)$test->getStatusCode().' / '.count($probes()));
+        $mailFrom=array_values(array_filter($probes(),fn($msg)=>$msg['From']['Address']===$input['sender']));
+        $this->verify(count($mailFrom)===1 && array_column($mailFrom[0]['To'],'Address')===[$adminMail],'Wrong sender or recipient.');
+        ($this->guardedPost)($configure,['action'=>'workers','sync'=>'1']);
+        $paused=Rdv_operations::row();
+        $this->verify($paused['sync'] && !$paused['outlook'] && !$paused['notifications'] &&
+            $paused['profile']===$saved['profile'],'Independent pause failed.');
+        ($this->guardedPost)($configure,['action'=>'workers','sync'=>'1','outlook'=>'1','notifications'=>'1']);
+        $this->verify(count($probes())===$before+1 && Rdv_operations::row()['notifications'],'Task change sent an extra probe.');
+        $this->passed('SMTP activation: encrypted settings, local Mailpit self-probe, dedicated sender and independent worker controls');
         $this->customers_model->save($customer);
         $this->remove($forged.'.ics');
         $this->unavailabilities_model->delete($blocked);

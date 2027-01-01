@@ -406,6 +406,7 @@ class Caldav extends EA_Controller
                 }
 
                 if ($time_changed || ($local_event['is_unavailability'] && (!empty($local_event['notes']) || !empty($local_event['location'])))) {
+                    $beforeMove = $local_event;
                     $local_event['start_datetime'] = $caldav_event['start_datetime'];
                     $local_event['end_datetime'] = $caldav_event['end_datetime'];
 
@@ -415,11 +416,11 @@ class Caldav extends EA_Controller
                     }
 
                     // Validation and database failures now propagate rather than triggering deletion.
-                    Caldav_journal::atomicRemote(function () use ($events_model, $local_event, $provider, $revision, $time_changed) {
+                    Caldav_journal::atomicRemote(function () use ($events_model, $local_event, $provider, $revision, $time_changed, $beforeMove) {
                         $events_model->save($local_event);
                         Caldav_journal::ack($provider, $local_event, $revision['etag']);
                         if ($time_changed && !$local_event['is_unavailability']) {
-                            Appointment_notification_outbox::enqueue($local_event, 'save', true);
+                            Move_history::record($provider,$beforeMove,$local_event);
                         }
                     });
                 } else {

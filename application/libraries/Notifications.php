@@ -79,6 +79,7 @@ class Notifications
         array $customer,
         array $settings,
         bool $manage_mode = false,
+        int $moveId = 0,
     ): bool {
         if (!empty($appointment['is_unavailability'])) return true;
         $failed = false;
@@ -94,7 +95,7 @@ class Notifications
 
             // Notify customer.
             $send_customer =
-                !empty($customer['email']) && filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN);
+                filter_var($customer['email']??'',FILTER_VALIDATE_EMAIL) && filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN);
 
             if ($send_customer === true) {
                 config(['language' => $customer['language']]);
@@ -103,6 +104,7 @@ class Notifications
                 $message = $manage_mode ? '' : lang('thank_you_for_appointment');
 
                 try {
+                    if ($moveId) Move_history::state($moveId,'started',true);
                     Mail_attempt::deliver((int)$appointment['id'], ($manage_mode ? 'update' : 'create'), 'customer', null,
                         fn() => $this->CI->email_messages->send_appointment_saved(
                             $appointment,
@@ -117,7 +119,9 @@ class Notifications
                             $ics_stream,
                             $customer['timezone'],
                         ));
+                    if ($moveId) Move_history::state($moveId,'accepted');
                 } catch (Throwable $e) {
+                    if ($moveId) Move_history::state($moveId,'uncertain');
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to customer', $appointment['id'] ?? null);
                 }

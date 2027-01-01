@@ -108,6 +108,7 @@ jobs:
           $config['protocol'] = 'smtp';
           $config['smtp_host'] = '127.0.0.1';
           $config['smtp_port'] = 1025;
+          $config['rdv_local_port'] = 1025;
           $config['smtp_auth'] = false;
           $config['smtp_crypto'] = '';
           $config['from_address'] = 'ea-ci@example.org';
@@ -149,6 +150,12 @@ jobs:
           done
           php index.php baikal_acceptance run 2>&1 | tee /tmp/ea-baikal-results.txt
           grep -Fx 'BAIKAL ACCEPTANCE PASSED' /tmp/ea-baikal-results.txt
+          for task in sync outlook notifications; do
+            php index.php console scheduled "$task"
+            test -f "storage/cache/rdv-$task-tick.stamp"
+          done
+          test -f storage/cache/rdv-mail-worker.stamp
+          echo SCHEDULED_WORKERS_OK
 
       - name: Verify durable recovery across a real Baikal outage and separate PHP processes
         run: |

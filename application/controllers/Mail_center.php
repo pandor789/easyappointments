@@ -1,6 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
 require_once APPPATH . 'libraries/Mail_attempt.php';
+require_once APPPATH . 'libraries/Rdv_operations.php';
 
 final class Mail_center extends EA_Controller
 {
@@ -22,26 +23,32 @@ final class Mail_center extends EA_Controller
 
     private function transport(): array
     {
-        $host = trim((string)config('smtp_host'));
-        $port = (int)config('smtp_port');
-        $security = strtolower((string)config('smtp_crypto'));
-        $auth = (bool)config('smtp_auth');
-        $sender = config('from_address') ?: setting('company_email');
-        $reply = config('reply_to') ?: setting('company_email');
+        $row = Rdv_operations::row();
+        try { $profile=Rdv_operations::read($row); }
+        catch (Throwable $e) { return ['issue'=>'locked','smtp'=>false,'security'=>'','auth'=>false,'clearAuth'=>false,'recipient'=>preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']),
+            'sender'=>'','reply'=>'','name'=>'','host'=>'','port'=>0,'configured'=>false,'local'=>true]; }
+        $get = static fn($key)=>$profile[$key] ?? config($key);
+        $host = trim((string)$get('smtp_host'));
+        $port = (int)$get('smtp_port');
+        $security = strtolower((string)$get('smtp_crypto'));
+        $auth = (bool)$get('smtp_auth');
+        $sender = $get('from_address') ?: setting('company_email');
+        $reply = $get('reply_to') ?: setting('company_email');
         $validHost = preg_match('/^[a-z0-9._:\[\]-]+$/iD',$host) && !str_ends_with(strtolower(rtrim($host,'.')),'.invalid');
         $issue = match (true) {
-            config('protocol') !== 'smtp' => 'protocol',
+            $get('protocol') !== 'smtp' => 'protocol',
             !$validHost || $port < 1 || $port > 65535 => 'host',
             !in_array($security,['','ssl','tls'],true) => 'security',
-            $auth && (!config('smtp_user') || !config('smtp_pass')) => 'auth',
+            $auth && (!$get('smtp_user') || !$get('smtp_pass')) => 'auth',
             !filter_var($sender,FILTER_VALIDATE_EMAIL) || !filter_var($reply,FILTER_VALIDATE_EMAIL) => 'sender',
             !filter_var($this->admin['email'],FILTER_VALIDATE_EMAIL) => 'account',
             default => '',
         };
-        return ['host'=>$validHost ? $host : '—', 'port'=>$port, 'auth'=>$auth,
+        return ['configured'=>(bool)$profile,'local'=>!$validHost || in_array($host,['127.0.0.1','localhost','[::1]'],true),
+            'sender'=>$profile['from_address']??'','reply'=>$profile['reply_to']??'','name'=>$profile['from_name']??'','host'=>$validHost ? $host : '—', 'port'=>$port, 'auth'=>$auth,
             'clearAuth'=>$auth && $security==='' && !in_array(strtolower($host),['127.0.0.1','localhost','[::1]'],true),
             'security'=>['tls'=>'STARTTLS','ssl'=>'SMTPS'][$security] ?? '',
-            'smtp'=>config('protocol') === 'smtp', 'issue'=>$issue,
+            'smtp'=>$get('protocol') === 'smtp', 'issue'=>$issue,
             'recipient'=>filter_var($this->admin['email'], FILTER_VALIDATE_EMAIL) ? preg_replace('/^(.).*@/u','$1…@',(string)$this->admin['email']) : '—'];
     }
 
@@ -63,11 +70,53 @@ final class Mail_center extends EA_Controller
         html_vars(['page_title'=>config('language') === 'french' ? 'Messagerie et notifications' : 'Mail and notifications',
             'active_menu'=>PRIV_SYSTEM_SETTINGS,
             'user_display_name'=>$this->accounts->get_user_display_name(session('user_id')),
-            'mail_info'=>['transport'=>$this->transport(), 'attempts'=>$attempts,'pending'=>$pending,
+            'mail_info'=>['transport'=>$this->transport(), 'workers'=>Rdv_operations::status(Rdv_operations::row()), 'attempts'=>$attempts,'pending'=>$pending,
                 'counts'=>array_column($counts,'quantity','state'),'filter'=>$filter,
                 'result'=>$this->session->flashdata('rdv_probe'),
                 'last'=>$last, 'enabled'=>filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN)]]);
         $this->load->view('pages/mail_center');
+    }
+
+    public function configure(): void
+    {
+        if ($this->input->method() !== 'post') { show_error('Method not allowed',405); return; }
+        $input = $this->input->post(null,false);
+        $action = $input['action']??'';
+        if (!in_array($action,['activate','workers'],true)) { show_error('Invalid request',400); return; }
+        $result = 'invalid';
+        try {
+            $switches = Rdv_operations::switches($input);
+            if ($action==='workers') {
+                if ($switches['notifications'] && !$this->transport()['configured']) throw new DomainException('unconfigured');
+                Rdv_operations::write($switches);
+                $result = 'workers';
+            } else {
+                if (($input['confirm']??'')!=='self') { show_error('Confirmation required',400); return; }
+                $profile = Rdv_operations::candidate($input);
+                $sealed = Rdv_operations::seal($profile);
+                $id = Mail_attempt::reserveProbe((int)$this->admin['id']);
+                $result = 'limited';
+                if ($id!==null) {
+                    $result = 'probe_failed';
+                    $this->load->library('email_messages');
+                    Mail_attempt::finish($id,fn()=>$this->email_messages->send_admin_probe($this->admin['email'],$id,$profile));
+                    $result = 'save_failed';
+                    if (!$this->db->trans_begin()) throw new RuntimeException('Cannot start settings transaction.');
+                    try {
+                        Rdv_operations::write($switches+['profile'=>$sealed,'configured_at'=>gmdate('Y-m-d H:i:s')]);
+                        setting(['customer_notifications'=>($input['customers']??'')==='1'?'1':'0']);
+                        if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException('Cannot save settings.');
+                    } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
+                    $result = 'activated';
+                }
+            }
+        } catch (DomainException $e) {
+            $result = in_array($e->getMessage(),['sender','relay','unconfigured'],true)?$e->getMessage():'invalid';
+        } catch (Throwable $e) {
+            // Do not expose SMTP replies, form inputs or secret material.
+        }
+        $this->session->set_flashdata('rdv_probe',$result);
+        redirect('mail_center','location',303);
     }
 
     public function probe(): void
