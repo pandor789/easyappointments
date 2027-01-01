@@ -538,7 +538,7 @@ App.Pages.CaldavSettings = (function () {
         $('#supervision-run').on('click', () => run(async () => {
             clearDiagnostic();
             diagnostic = requireSuccess(await App.Http.CaldavSettings.supervision($provider.val(), $('#supervision-days').val()));
-            if (diagnostic.provider_id !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Prestataire incohérent.', 'Unexpected provider.')); }
+            if (Number(diagnostic.provider_id) !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Prestataire incohérent.', 'Unexpected provider.')); }
             renderDiagnostic();
         }));
         $('#supervision-export').on('click', exportDiagnostic);

@@ -37,7 +37,18 @@ const assert = require('node:assert/strict');
         const diagnostic = await diagnosis.json();
         assert.equal(diagnostic.baikal, 'read');
         assert(diagnostic.pair_counts.same_slot > 0);
-        await page.locator('#supervision-findings tr').first().waitFor({state:'visible'});
+        try {
+            await page.locator('#supervision-findings tr').first().waitFor({state:'visible', timeout:10000});
+        } catch (e) {
+            console.error('SUPERVISION UI DIAGNOSTIC', await page.evaluate(() => ({
+                feedback:document.querySelector('#baikal-feedback')?.textContent,
+                feedbackHidden:document.querySelector('#baikal-feedback')?.hidden,
+                resultsHidden:document.querySelector('#supervision-results')?.hidden,
+                rowCount:document.querySelectorAll('#supervision-findings tr').length,
+                scope:document.querySelector('#supervision-scope')?.textContent,
+            })), 'pageErrors', errors, 'provider', diagnostic.provider_id, 'findings', diagnostic.findings?.length);
+            throw e;
+        }
         const [diagnosticDownload] = await Promise.all([
             page.waitForEvent('download'), page.locator('#supervision-export').click(),
         ]);
