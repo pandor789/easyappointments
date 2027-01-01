@@ -9,10 +9,10 @@ class Appointment_notification_outbox
     private static ?array $intent = null;
     public const DELAY_SECONDS = 30;
 
-    public static function withIntent(string $kind, bool $manage, string $reason, callable $fn): mixed
+    public static function withIntent(string $kind, bool $manage, string $reason, callable $fn, ?string $recipientHash = null): mixed
     {
         $previous = self::$intent;
-        self::$intent = compact('kind', 'manage', 'reason');
+        self::$intent = compact('kind', 'manage', 'reason', 'recipientHash');
         try {
             return $fn();
         } finally {
@@ -66,6 +66,9 @@ class Appointment_notification_outbox
                 'id_users_customer', 'id_caldav_calendar', 'notes', 'location', 'meeting_link',
                 'status', 'is_unavailability', 'owavi_local_restore',
             ])) : null;
+            if ($snapshot && !empty(self::$intent['recipientHash'])) {
+                $snapshot['bulk_recipient'] = self::$intent['recipientHash'];
+            }
             $values = [
                 'provider_id' => $appointment['id_users_provider'], 'source_key' => $source, 'revision' => $revision,
                 'kind' => $kind, 'manage_mode' => (int) $manage,
@@ -94,6 +97,13 @@ class Appointment_notification_outbox
     {
         $CI = get_instance();
         $id = (int) $job['appointment_id'];
+        // Do not mark a cancellation as sent if a recipient was removed, changed or opted out after preview.
+        if ($job['kind'] === 'delete' && isset($appointment['bulk_recipient'])) {
+            $customer = $CI->customers_model->find((int) $appointment['id_users_customer']);
+            if (!filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN) ||
+                !filter_var($customer['email'] ?? '', FILTER_VALIDATE_EMAIL) ||
+                !hash_equals($appointment['bulk_recipient'],hash('sha256',$customer['email']))) return false;
+        }
         // Provider transfers also require confirmation of the previous mirror deletion.
         $journal = self::db()->get_where('caldav_journal', ['appointment_id' => $id])->result_array();
         foreach ($journal as $row) {

@@ -10,6 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
         current.plan = plan;
         $panel.removeClass('d-none');
         const reasons = {
+            mail_disabled: t('Activez les notifications aux clients avant toute annulation future.', 'Enable customer notifications before cancelling future bookings.'),
+            missing_email: t('Corrigez les adresses manquantes ou invalides.', 'Correct missing or invalid customer email addresses.'),
             google_legacy: t('Google actif : traitement en masse non validé.', 'Google active: bulk action not validated.'),
             appointments_remaining: t('Des rendez-vous existent encore.', 'Appointments remain.'),
             notifications_remaining: t('Des notifications restent à traiter.', 'Unresolved notifications remain.'),

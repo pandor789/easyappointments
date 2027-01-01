@@ -1,6 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
 require_once APPPATH . 'libraries/Caldav_journal.php';
+require_once APPPATH . 'libraries/Agenda_cleanup.php';
 require_once APPPATH . 'libraries/Appointment_notification_outbox.php';
 
 /** Explicit administrative action. No external calendar or unavailability deletion. */
@@ -48,34 +49,7 @@ final class Data_maintenance extends EA_Controller
         $prior = 0;
         $reason = null;
         if ($kind === 'calendar') {
-            $p = $this->provider($id);
-            $rows = $this->appointments_model->get(['id_users_provider' => $id], null, null, 'id ASC');
-            $enabled = filter_var($p['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN);
-            $google = filter_var($p['settings']['google_sync'] ?? false, FILTER_VALIDATE_BOOLEAN);
-            $now = new DateTimeImmutable('now', new DateTimeZone($p['timezone']));
-            foreach ($rows as $row) {
-                $journal = $this->db->get_where('caldav_journal', ['appointment_id' => $row['id']])->result_array();
-                $current = $enabled ? Caldav_journal::row($p, (int) $row['id']) : null;
-                // Unknown/held/source-changed/legacy mappings never become writable just because of bulk mode.
-                $safe = !$google && empty($row['id_google_calendar']) &&
-                    (empty($row['id_caldav_calendar']) && !$journal ||
-                        $current && $current['ownership'] === 'owned' && ($current['record_kind'] ?? '') === 'appointment' &&
-                        in_array($current['state'], ['clean', 'conflict'], true) &&
-                        $current['uid'] === $row['id_caldav_calendar']);
-                foreach ($journal as $entry) {
-                    if ((!$current || (int) $entry['id'] !== (int) $current['id']) && $entry['state'] !== 'deleted') $safe = false;
-                    if ($entry['state'] === 'held' || $entry['ownership'] !== 'owned') $safe = false;
-                }
-                if (!$safe) { ++$blocked; continue; }
-                $isFuture = new DateTimeImmutable($row['start_datetime'], $now->getTimezone()) > $now;
-                if ($isFuture) ++$future; else ++$prior;
-                if (count($items) < self::LIMIT) $items[] = [
-                    'id' => (int) $row['id'], 'revision' => Caldav_journal::localHash($row),
-                    'future' => $isFuture, 'journal' => $journal,
-                ];
-            }
-            if ($google) $reason = 'google_legacy';
-            $phrase = 'CANCEL ' . $id;
+            return Agenda_cleanup::plan($this->provider($id));
         } elseif ($kind === 'customers') {
             // No FK cascades, and cancellation emails must have finished before deleting identities.
             $customers = $this->customers_model->get(null, null, null, 'id ASC');
@@ -101,7 +75,7 @@ final class Data_maintenance extends EA_Controller
     private function publicPlan(array $plan): array
     {
         $plan['batch'] = count($plan['items']);
-        unset($plan['items']);
+        unset($plan['items'],$plan['next']);
         return $plan;
     }
 
@@ -112,7 +86,9 @@ final class Data_maintenance extends EA_Controller
             $this->output->set_header('Cache-Control: no-store');
             $kind = (string) request('kind');
             $id = (int) request('provider_id', 0);
-            json_response(['success' => true, 'plan' => $this->publicPlan($this->plan($kind, $id))]);
+            $plan = $this->plan($kind,$id);
+            if ($kind === 'calendar') Agenda_cleanup::issue($plan);
+            json_response(['success' => true, 'plan' => $this->publicPlan($plan)]);
         } catch (Throwable $e) { json_exception($e); }
     }
 
@@ -120,6 +96,7 @@ final class Data_maintenance extends EA_Controller
     {
         try {
             method('post');
+            $this->output->set_header('Cache-Control: no-store');
             $kind = (string) request('kind');
             $id = (int) request('provider_id', 0);
             Caldav_journal::lock();
@@ -129,30 +106,28 @@ final class Data_maintenance extends EA_Controller
                     !hash_equals($plan['fingerprint'], (string) request('fingerprint'))) {
                     throw new RuntimeException('Preview changed or confirmation is invalid. No action performed.');
                 }
+                if ($kind === 'calendar') {
+                    [$next,$queued] = Agenda_cleanup::apply($this->provider($id),$plan);
+                    json_response(['success'=>true,'processed'=>count($plan['items']),'queued'=>$queued,'plan'=>$this->publicPlan($next)]);
+                    return;
+                }
                 $done = 0;
                 foreach ($plan['items'] as $item) {
-                    if ($kind === 'calendar') {
-                        // Model hook persists owned tombstone and (future only) notification atomically.
-                        if ($item['future']) Appointment_notification_outbox::withIntent('delete', true, '',
-                            fn() => $this->appointments_model->delete($item['id']));
-                        else $this->appointments_model->delete($item['id']);
-                    } else {
-                        // Booking is disabled; the shared lock excludes appointment and notification writes.
-                        $customer = $this->customers_model->find($item['id']);
-                        if (!$this->db->trans_begin()) throw new RuntimeException('Could not begin customer transaction.');
-                        try {
-                            if ($this->db->get_where('appointments', ['id_users_customer' => $item['id']])->num_rows()) {
-                                throw new RuntimeException('Customer still has appointments.');
-                            }
-                            $this->db->where('id_users', $item['id'])->update('consents', ['ip' => '0.0.0.0']);
-                            if (!empty($customer['email'])) {
-                                $this->db->where('email', $customer['email'])->where('id_users IS NULL', null, false)
-                                    ->update('consents', ['ip' => '0.0.0.0']);
-                            }
-                            $this->customers_model->delete($item['id']);
-                            if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException('Customer erasure failed.');
-                        } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
-                    }
+                    // Booking is disabled; the shared lock excludes appointment and notification writes.
+                    $customer = $this->customers_model->find($item['id']);
+                    if (!$this->db->trans_begin()) throw new RuntimeException('Could not begin customer transaction.');
+                    try {
+                        if ($this->db->get_where('appointments', ['id_users_customer' => $item['id']])->num_rows()) {
+                            throw new RuntimeException('Customer still has appointments.');
+                        }
+                        $this->db->where('id_users', $item['id'])->update('consents', ['ip' => '0.0.0.0']);
+                        if (!empty($customer['email'])) {
+                            $this->db->where('email', $customer['email'])->where('id_users IS NULL', null, false)
+                                ->update('consents', ['ip' => '0.0.0.0']);
+                        }
+                        $this->customers_model->delete($item['id']);
+                        if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException('Customer erasure failed.');
+                    } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
                     ++$done;
                 }
                 json_response(['success' => true, 'processed' => $done, 'plan' => $this->publicPlan($this->plan($kind, $id))]);

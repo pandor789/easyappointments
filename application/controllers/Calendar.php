@@ -260,6 +260,8 @@ class Calendar extends EA_Controller
         html_vars([
             'page_title' => lang('calendar'),
             'active_menu' => PRIV_APPOINTMENTS,
+            'list_providers' => array_map(static fn($p) => ['id'=>(int)$p['id'],'label'=>trim($p['first_name'].' '.$p['last_name'])],
+                array_filter($this->providers_model->get(), static fn($p) => can_manage_provider((int)$p['id']))),
             'user_display_name' => $this->accounts->get_user_display_name($user_id),
             'timezone' => session('timezone'),
             'timezones' => $this->timezones->to_array(),
@@ -281,6 +283,33 @@ class Calendar extends EA_Controller
         ]);
 
         $this->load->view('pages/calendar');
+    }
+
+    /** List all EA appointments with no date horizon. Scope is checked on every request. */
+    public function provider_agenda(): void
+    {
+        method('post');
+        $this->output->set_header('Cache-Control: no-store, private');
+        $id = filter_var(request('provider_id'), FILTER_VALIDATE_INT);
+        if (!session('user_id') || cannot('view', PRIV_APPOINTMENTS) || !$id || $id < 1 ||
+            !in_array(session('role_slug'),[DB_SLUG_ADMIN,DB_SLUG_PROVIDER,DB_SLUG_SECRETARY],true) ||
+            !can_manage_provider($id)) {
+            json_response(['success'=>false],403); return;
+        }
+        try {
+            require_once APPPATH . 'libraries/Provider_agenda.php';
+            $p = $this->providers_model->find($id);
+            if ((int) $p['id_roles'] !== $this->providers_model->get_provider_role_id()) throw new InvalidArgumentException();
+            $agenda = new Provider_agenda();
+            $result = match ((string) request('action','list')) {
+                'list' => $agenda->page($p,(string) request('period','all'),trim((string) request('search','')),(int) request('page',1)),
+                'detail','edit' => $agenda->detail($p,(int) request('appointment_id'), request('action')==='edit'),
+                default => throw new InvalidArgumentException(),
+            };
+            json_response(['success'=>true] + $result);
+        } catch (Throwable $e) {
+            json_response(['success'=>false],422);
+        }
     }
 
     /**

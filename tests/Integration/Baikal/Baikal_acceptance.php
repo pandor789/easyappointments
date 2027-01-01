@@ -1328,21 +1328,84 @@ class Baikal_acceptance extends EA_Controller
             passthru('node ' . escapeshellarg(FCPATH . 'tests/Integration/Baikal/browser-archive.cjs'), $exit);
             $this->verify($exit === 0, 'Encrypted import/export UI failed.');
         }
-        $plan = $post('data_maintenance/preview', ['kind' => 'calendar', 'provider_id' => $pid])['plan'];
-        $this->verify($plan['batch'] >= 2 && $plan['future'] >= 1 && $plan['prior'] >= 1 &&
+        $identity = ['provider_id'=>$pid];
+        $this->verify(($this->guardedPost)('calendar/provider_agenda',['provider_id'=>0])->getStatusCode() === 403,
+            'Invalid provider accepted by agenda.');
+        $this->verify(($this->guardedPost)('calendar/provider_agenda',$identity+['action'=>'edit','appointment_id'=>0])->getStatusCode() >= 400,
+            'Missing booking exposed by agenda.');
+        $list = $post('calendar/provider_agenda',$identity);
+        $futureList = $post('calendar/provider_agenda',$identity+['period'=>'future']);
+        $pastList = $post('calendar/provider_agenda',$identity+['period'=>'past']);
+        $this->verify($list['counts']['all'] === $export['appointments'] &&
+            in_array($futureId,array_column($futureList['rows'],'id')) && in_array($pastId,array_column($pastList['rows'],'id'))
+            && !str_contains(json_encode($list),'maintenance-external') && !isset($list['rows'][0]['hash']),
+            'List missed bookings, contained external content, or disclosed a capability.');
+        $detail = $post('calendar/provider_agenda',$identity+['action'=>'detail','appointment_id'=>$futureId]);
+        $edit = $post('calendar/provider_agenda',$identity+['action'=>'edit','appointment_id'=>$futureId]);
+        $this->verify($detail['detail']['email'] === $customer['email'] && (int) $edit['appointment']['id'] === $futureId &&
+            !isset($edit['appointment']['hash']), 'Scoped detail and edit views failed.');
+        $bulk = ['kind'=>'calendar']+$identity;
+        $previewCalendar = fn() => $post('data_maintenance/preview',$bulk)['plan'];
+        $executeCalendar = fn($preview) => $post('data_maintenance/execute',$bulk+[
+            'fingerprint'=>$preview['fingerprint'],'confirmation'=>$preview['phrase']]);
+        setting(['customer_notifications'=>'0']);
+        $disabledMail = $previewCalendar();
+        $this->verify($disabledMail['reason']==='mail_disabled','Future cancellation allowed with client mail disabled.');
+        setting(['customer_notifications'=>'1']);
+        $email = $customer['email'];
+        $this->db->update('users',['email'=>'broken'],['id'=>$customer['id']]);
+        $this->verify($previewCalendar()['reason'] === 'missing_email','Invalid customer address was not detected.');
+        $this->db->update('users',['email'=>$email],['id'=>$customer['id']]);
+        Appointment_notification_outbox::process($t+3400);
+        Appointment_notification_outbox::process($t+3431);
+        $mailBeforeClear = $customerCount();
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        // Real SQL fixtures beyond the first batch. Deliberately local so no remote write is appropriate.
+        $fixture = $this->db->get_where('appointments',['id'=>$pastId])->row_array();
+        unset($fixture['id']);
+        $fixture['id_caldav_calendar'] = null;
+        $fixture['owavi_local_restore'] = 1;
+        for ($i=0;$i<102;++$i) {
+            $fixture['hash'] = sprintf('lab%09d',$i);
+            $fixture['start_datetime']=$this->day(-10-$i,'11:00:00');
+            $fixture['end_datetime']=$this->day(-10-$i,'11:30:00');
+            $this->db->insert('appointments',$fixture);
+        }
+        $lastId = (int) $this->db->insert_id();
+        $this->verify(count($post('calendar/provider_agenda',$identity+['period'=>'past','page'=>2])['rows']) === 25,
+            'Agenda pagination failed.');
+        $plan = $previewCalendar();
+        $this->verify($plan['batch'] === 100 && $plan['future'] >= 1 && $plan['prior'] >= 103 &&
             $this->appointments_model->find($futureId) && $this->appointments_model->find($pastId),
             'Calendar reset preview failed or mutated data.');
-        $result = $post('data_maintenance/execute', ['kind' => 'calendar', 'provider_id' => $pid,
-            'fingerprint' => $plan['fingerprint'], 'confirmation' => $plan['phrase']]);
-        $this->verify($result['processed'] >= 2 && !$this->appointments_model->get(['id' => $futureId]) &&
-            !$this->appointments_model->get(['id' => $pastId]) && $job($futureId)['kind'] === 'delete' && !$job($pastId) &&
+        $invalid = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>'']);
+        $this->db->update('appointments',['notes'=>'changed beyond batch one'],['id'=>$lastId]);
+        $stale = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>$plan['phrase']]);
+        $this->verify($invalid->getStatusCode()>=400 && $stale->getStatusCode()>=400 &&
+            $this->appointments_model->find($futureId) && !$job($futureId),'Empty or stale confirmation allowed a delete.');
+        $plan=$previewCalendar();
+        $result=$executeCalendar($plan);
+        $this->verify($result['processed']===100 && $result['plan']['batch']>=4 && $result['queued']===$plan['future'],
+            'First chunk did not stop safely or lost a notification.');
+        $replay = ($this->guardedPost)('data_maintenance/execute',$bulk+['fingerprint'=>$plan['fingerprint'],'confirmation'=>$plan['phrase']]);
+        $this->verify($replay->getStatusCode()>=400 && $this->appointments_model->find($lastId),'Repeated first batch processed another appointment.');
+        $rest=$executeCalendar($result['plan']);
+        $this->verify(!$rest['plan']['batch'] && !$rest['queued'] && !$this->appointments_model->get(['id'=>$lastId]) &&
+            !$this->appointments_model->get(['id' => $futureId]) && !$this->appointments_model->get(['id' => $pastId]) &&
+            $job($futureId)['kind'] === 'delete' && !$job($pastId) &&
             $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision,
-            'Bulk cancellation touched an external resource or notified past appointment.');
+            'Bulk cancellation touched an external resource, missed a booking or notified past appointment.');
+        $this->passed('All provider bookings: scoped detail, edit, pagination, missing email, disabled mail, stale last row, replay and two batches');
         $this->sync();
         $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
         $this->verify($purge['reason'] === 'notifications_remaining', 'Customer erasure not blocked by unsent cancellation.');
         Appointment_notification_outbox::process($t + 3600);
         Appointment_notification_outbox::process($t + 3630);
+        Appointment_notification_outbox::process($t + 3661);
+        $this->verify($job($futureId)['state']==='sent' && $customerCount()===$mailBeforeClear+$plan['future'],
+            'Bulk cancellation must send exactly one customer email per future booking and none for the past.');
+        $this->passed('Bulk cancellation via Mailpit: only future customers notified, once after verified synchronization');
         setting(['disable_booking' => '1']);
         $purge = $post('data_maintenance/preview', ['kind' => 'customers', 'provider_id' => 0])['plan'];
         $this->verify(!$purge['reason'] && $purge['batch'] > 0, 'Customer erasure not ready after settled notifications: ' . json_encode($purge));

@@ -1529,6 +1529,7 @@ App.Utils.CalendarDefaultView = (function () {
 
     return {
         initialize,
+        populateAppointmentModal,
         FILTER_TYPE_ALL,
         FILTER_TYPE_PROVIDER,
         FILTER_TYPE_SERVICE,
