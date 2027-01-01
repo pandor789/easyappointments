@@ -181,7 +181,7 @@ App.Utils.CalendarDefaultView = (function () {
     };
     function getCalendarHeight() {
         const top = $calendar[0].getBoundingClientRect().top + window.scrollY;
-        const footer = $footer.is(':visible') ? $footer.outerHeight(true) : 0;
+        const footer = window.innerWidth >= 992 && $footer.is(':visible') ? $footer.outerHeight() : 0;
         return Math.max(335, Math.floor(window.innerHeight - top - footer - 14));
     }
 
@@ -193,7 +193,7 @@ App.Utils.CalendarDefaultView = (function () {
             const scroller = grid?.closest('.fc-scroller');
             const rows = grid?.querySelectorAll('tr').length;
             if (scroller?.clientHeight && rows) {
-                const px = Math.max(12, Math.floor((scroller.clientHeight - 3) / rows));
+                const px = Math.max(12, (scroller.clientHeight - 4) / rows);
                 $calendar[0].style.setProperty('--hour-row', px + 'px');
             }
         }
@@ -1028,7 +1028,8 @@ App.Utils.CalendarDefaultView = (function () {
                     : [appointment.provider.first_name, appointment.provider.last_name].filter(Boolean).join(' ');
 
             const prefix = Number(appointment.owavi_local_restore) ? layerLabel('Restauré · local · ', 'Restored · local · ') : '';
-            const title = prefix + (appointment.calendar_title || ('Easy!Appointments · ' + (customerName ? customerName + ' - ' + type : appointment.service.name)));
+            const organisation = appointment.owavi_organisation ? ' · ' + appointment.owavi_organisation : '';
+            const title = prefix + (appointment.calendar_title || ('Easy!Appointments · ' + (customerName ? customerName + ' - ' + type : appointment.service.name))) + organisation;
 
             return {
                 id: appointment.id,
@@ -1445,7 +1446,7 @@ App.Utils.CalendarDefaultView = (function () {
             firstDay: firstWeekdayNumber,
             ...scaleOptions[scaleInput?.value || 'all'],
             eventMinHeight: 15,
-            expandRows: true,
+            expandRows: false,
             snapDuration: '00:15:00',
             scrollTime: scaleInput?.value === 'detail' ? '07:00:00' : '00:00:00',
             eventTimeFormat: timeFormat,

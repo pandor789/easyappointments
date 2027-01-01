@@ -35,6 +35,12 @@ const assert = require('node:assert/strict');
                     document.getElementById('header-logo').getBoundingClientRect().right];
             });
             console.log('Hours fit',width,dims);
+            console.log('Metrics', JSON.stringify(await page.evaluate(()=>({
+                sizes:['#calendar','#layer-strip','#header','#footer','.fc-timegrid-slot-lane','.fc-timegrid-slot-label-frame','.fc-timegrid-slots','.fc-timegrid-slots tr'].map(q=>{
+                    const e=document.querySelector(q);
+                    return [q,e?.clientHeight, e?.clientWidth,e?.getBoundingClientRect().top, e && getComputedStyle(e).getPropertyValue('--hour-row')];
+                }),wide:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,12).map(e=>[e.id || e.className, e.getBoundingClientRect().right])
+            }))));
             assert.equal(dims[2],24);
             assert(dims[0]<=width+2 && dims[1]<=4 && dims[3]>width-50,'Full day or brand out of bounds');
         }
