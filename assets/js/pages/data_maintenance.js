@@ -217,7 +217,8 @@ document.addEventListener('DOMContentLoaded', () => {
         plan = r;
         status.textContent = t('Aperçu uniquement. Aucune modification.','Preview only. No changes made.');
         for (const key of ['customers','count','pending','phrase']) get(key).textContent = r[key];
-        get('mail').textContent = t('Rendez-vous à venir','Future bookings')+' · '+r.future+'  /  '+
+        get('mail').textContent = t('Historique des suppressions à effacer','Deleted bookings history to erase')+' · '+r.history+'  /  '+
+            t('Rendez-vous à venir','Future bookings')+' · '+r.future+'  /  '+
             t('Entrées de la file à effacer, historique compris','Queue records to erase, including history')+' · '+r.queue+
             '  /  '+t('Envois au résultat incertain','Unconfirmed deliveries')+' · '+r.uncertain;
         get('dav').textContent = t('Copies Baïkal à retirer après vérification lors de la synchronisation','Baikal copies to remove after verification at sync')+

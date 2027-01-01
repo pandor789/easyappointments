@@ -102,13 +102,16 @@
             <section class="card mb-4" aria-labelledby="remote-cancel-heading">
                 <div class="card-body">
                     <h5 id="remote-cancel-heading"><?= $t('Annulations depuis Baïkal / Thunderbird', 'Cancellations from Baikal / Thunderbird') ?></h5>
-                    <p class="mb-2"><?= $t('Pour une suppression de rendez-vous depuis le calendrier Baïkal, annuler dans Easy!Appointments et notifier le client après vérification. La politique est désactivée par défaut.', 'For a deleted booking in Baikal, cancel in Easy!Appointments and notify the customer after verification. Disabled by default.') ?></p>
+                    <p class="mb-2"><?= $t('Une suppression confirmée dans Baïkal retire le rendez-vous EA dès la synchronisation. Une adresse absente ou un échec d’envoi ne bloque pas cette opération.', 'A confirmed Baikal deletion removes the EA booking during sync. Missing addresses and mail failures do not block cancellation.') ?></p>
                     <div class="form-check">
                         <input class="form-check-input" id="remote-cancel-enabled" type="checkbox" disabled>
                         <label class="form-check-label" for="remote-cancel-enabled"><?= $t('Autoriser les annulations automatiques confirmées sur ce calendrier', 'Allow confirmed automatic cancellations on this calendar') ?></label>
                     </div>
                     <button class="btn btn-outline-primary mt-2" id="remote-cancel-save" type="button" disabled><?= $t('Appliquer la politique', 'Apply policy') ?></button>
-                    <p class="form-text mb-0"><?= $t('Après activation, effectuer une synchronisation réussie avant de supprimer un rendez-vous. Deux lectures espacées d’au moins une minute sont nécessaires. Les historiques, conflits, rendez-vous passés et suppressions de plus de trois rendez-vous à la fois restent en revue manuelle. Aucune écriture distante n’est faite par cette réception. Les notifications clients doivent être actives et l’adresse du client valide. Vérifiez le SMTP et le travailleur de notifications avant activation.', 'After activation, run a successful sync before deleting an appointment. Two reads at least one minute apart are required. Historical items, conflicts, past appointments and more than three simultaneous deletions stay in manual review. Inbound handling does not write remotely. Customer notifications and a valid customer email are required. Verify SMTP and the notification worker before enabling.') ?></p>
+                    <p class="form-text mb-0"><?= $t('Activé par défaut pour les copies vérifiées. Une désactivation explicite reste respectée. Au-delà de trois disparitions simultanées, une seconde synchronisation vérifie les absences. Seuls les rendez-vous à venir avec une adresse valide et les notifications clients activées donnent lieu à un envoi.', 'On by default for verified mirrors. Explicit opt-outs are preserved. More than three missing bookings require a second sync. Mail requires a future booking, valid address and enabled customer notifications.') ?></p>
+                    <?php if (session('role_slug')===DB_SLUG_ADMIN): ?>
+                    <a class="btn btn-outline-primary mt-3" href="<?= e(site_url('deleted_appointments')) ?>"><?= $t('Historique des suppressions','Deletion history') ?></a>
+                    <?php endif; ?>
                     <h6 class="mt-3 mb-2"><?= $t('Dernières annulations reçues et état de notification', 'Recent inbound cancellations and notification status') ?></h6>
                     <ul id="remote-cancellations-list" class="list-group list-group-flush small" aria-live="polite"></ul>
                 </div>

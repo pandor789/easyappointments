@@ -392,6 +392,7 @@ final class Agenda_cleanup
         [$agenda, $plans] = self::allProviders();
         $customers = $db->where('id_roles',$role)->order_by('id')->get('users')->result_array();
         $jobs = $db->order_by('appointment_id')->get('appointment_notification_outbox')->result_array();
+        $history = $db->order_by('appointment_id')->get('cancellation_history')->result_array();
         $pending = $uncertain = 0;
         $mail = [];
         foreach ($jobs as $job) {
@@ -405,12 +406,12 @@ final class Agenda_cleanup
             'customers'=>count($customers), 'count'=>$agenda['count'], 'prior'=>$agenda['prior'],
             'future'=>$agenda['count']-$agenda['prior'], 'pending'=>$pending, 'uncertain'=>$uncertain,
             'mirrors'=>$agenda['mirrors'], 'legacy'=>$agenda['legacy'], 'preserved'=>$agenda['preserved'],
-            'queue'=>count($jobs),
-            'phrase'=>($customers || $agenda['count'] || $jobs) ?
+            'queue'=>count($jobs), 'history'=>count($history),
+            'phrase'=>($customers || $agenda['count'] || $jobs || $history) ?
                 (config('language') === 'french' ? 'TOUT EFFACER' : 'ERASE ALL') : null,
         ];
-        $fingerprint = self::digest(['reset-v1',session('user_id'),$role,$customers,$agenda['fingerprint'],$mail,$preview]);
-        return [$preview,$fingerprint,$plans,array_column($customers,'id'),array_column($jobs,'appointment_id')];
+        $fingerprint = self::digest(['reset-v1',session('user_id'),$role,$customers,$agenda['fingerprint'],$mail,$preview,$history]);
+        return [$preview,$fingerprint,$plans,array_column($customers,'id'),array_column($jobs,'appointment_id'),$history];
     }
 
     /** Explicit all-provider reset. No SMTP or DAV transport in the transaction. */
@@ -438,7 +439,7 @@ final class Agenda_cleanup
                 $db->query('SELECT id FROM '.$db->dbprefix('users').' WHERE id_roles = ? ORDER BY id FOR UPDATE',[$role]);
                 $db->query('SELECT id FROM '.$db->dbprefix('appointments').' ORDER BY id FOR UPDATE');
                 $db->query('SELECT appointment_id FROM '.$db->dbprefix('appointment_notification_outbox').' FOR UPDATE');
-                [$preview,$fingerprint,$plans,$ids,$jobIds] = self::resetPlan($role);
+                [$preview,$fingerprint,$plans,$ids,$jobIds,$history] = self::resetPlan($role);
                 if (!$preview['phrase'] || $confirmation !== $preview['phrase'] ||
                     !hash_equals($ticket['fingerprint'],$fingerprint)) throw new RuntimeException('Refresh preview.');
 
@@ -457,6 +458,8 @@ final class Agenda_cleanup
                     if (!$db->where_in('appointment_id',$chunk)->delete('appointment_notification_outbox') ||
                         $db->affected_rows() !== count($chunk)) throw new RuntimeException('Queue changed.');
                 }
+                require_once APPPATH . 'libraries/Cancellation_history.php';
+                foreach ($history as $row) Cancellation_history::purge($row);
                 foreach (array_chunk($ids,self::LIMIT) as $chunk) {
                     if ($db->where_in('id_users_customer',$chunk)->count_all_results('appointments')) {
                         throw new RuntimeException('Unexpected customer dependency.');

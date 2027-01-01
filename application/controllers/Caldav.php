@@ -256,6 +256,10 @@ class Caldav extends EA_Controller
             $legacy_recurring_ids = [];
             $ignore_remote_ids = [];
             $remote_cancellations = [];
+            $active_uids = [];
+            foreach ($caldav_events as $event) {
+                if ($event['status'] !== 'CANCELLED') $active_uids[$event['id']] = true;
+            }
 
             // Sync each appointment with CalDAV Calendar by following the project's sync protocol (see documentation).
 
@@ -332,9 +336,11 @@ class Caldav extends EA_Controller
 
                 if ($action === Calendar_sync_policy::REVIEW) {
                     if (Caldav_journal::cancellationCandidate($provider, $local_event, $journal, $revision)) {
-                        $remote_cancellations[] = [$local_event, $journal, $revision];
+                        if (!isset($active_uids[$journal['uid']])) {
+                            $remote_cancellations[] = [$local_event, $journal, $revision];
+                        } // A stale report and a new deletion must agree before the next cycle can cancel.
                     } else {
-                        // Without explicit opt-in and clean provenance, preserve for review.
+                        // Opt-out, concurrent edits and unverifiable mappings still need a decision.
                         if (!in_array($journal['reason'] ?? '', ['remote_cancel_batch_review', 'remote_cancelled_or_missing'], true)) {
                             Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
                         }
@@ -423,13 +429,9 @@ class Caldav extends EA_Controller
                 }
             }
 
-            // A calendar-wide removal or unexpected bulk change must never trigger automatic customer cancellations.
+            $batch = count(array_filter($remote_cancellations,fn($item)=>$item[2]===null)) > Caldav_journal::REMOTE_CANCEL_BATCH;
             foreach ($remote_cancellations as [$local, $state, $revision]) {
-                if (count($remote_cancellations) > Caldav_journal::REMOTE_CANCEL_BATCH) {
-                    Caldav_journal::review($provider, $local, 'remote_cancel_batch_review');
-                } else {
-                    Caldav_journal::observeRemoteCancellation($provider, $local, $state, $revision);
-                }
+                Caldav_journal::observeRemoteCancellation($provider,$local,$state,$revision,$batch);
             }
 
             // The recurring projection is replaced atomically. If one import fails,

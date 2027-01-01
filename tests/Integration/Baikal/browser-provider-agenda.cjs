@@ -88,7 +88,7 @@ const assert = require('node:assert/strict');
         await page.waitForSelector('#calendar');
         assert.equal(await page.locator('#footer img[alt*="Tselegidis"],#footer a[href*="alextselegidis"]').count(),0);
         assert(!(await page.innerText('#footer')).includes('Software Development'));
-        assert((await page.innerText('#footer')).includes('1.6.1~ynh21'));
+        assert((await page.innerText('#footer')).includes('1.6.1~ynh22'));
         await page.click('#rdv-credits');
         await page.waitForSelector('#rdv-credits-page');
         const credits=await page.innerText('#rdv-credits-page');
@@ -140,6 +140,24 @@ const assert = require('node:assert/strict');
         assert.equal(await page.innerText('#rdv-count-all'),String(total));
         assert.deepEqual(writes,[]);
         console.log('PASS: list bookmark after login, refresh, footer, credits and blocked customer preview with two provider links and no erase phrase');
+        await page.click('#rdv-list a[href*="deleted_appointments"]');
+        await page.waitForSelector('#deleted-bookings article');
+        for (const width of [1440,390]) {
+            await page.setViewportSize({width,height:900});
+            const entry = page.locator('#deleted-bookings article').first();
+            for (const mode of ['restore','purge']) {
+                const form = entry.locator('form[data-mode="'+mode+'"]');
+                await entry.locator('[data-open="'+mode+'"]').click();
+                assert(await form.isVisible());
+                if (mode==='restore') await form.locator('textarea').fill('Unsaved edit');
+                const rect=await form.boundingBox();
+                assert(rect && rect.x>=0 && rect.x+rect.width<=width+1,'History outside viewport');
+                await form.locator('[data-close]').click();
+                assert(await form.isHidden());
+            }
+        }
+        await page.setViewportSize({width:1440,height:940});
+        console.log('PASS: Private history, edit and erase dialogs on desktop and phone without submit');
         await page.goto(base+'calendar?view=table');
         await page.waitForSelector('#rdv-open');
         await page.click('#rdv-open');

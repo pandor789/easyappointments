@@ -19,6 +19,7 @@ on:
       - lab/rdv-local-v9
       - lab/rdv-identity-v10
       - lab/rdv-reset-v11
+      - lab/rdv-history-v12
 permissions:
   contents: read
 jobs:

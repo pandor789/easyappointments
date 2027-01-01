@@ -32,7 +32,22 @@ final class Mail_attempt
 
     public static function deliver(int $appointment, string $kind, string $audience, ?int $staff, callable $send): void
     {
-        self::finish(self::begin($appointment,$kind,$audience,$staff), $send);
+        $id = self::begin($appointment,$kind,$audience,$staff);
+        $track = $kind === 'delete' && $audience === 'customer';
+        $db = get_instance()->db;
+        if ($track) {
+            $db->where('appointment_id',$appointment)->update('cancellation_history',
+                ['mail'=>'started','attempt_at'=>gmdate('Y-m-d H:i:s')]);
+        }
+        try {
+            self::finish($id,$send);
+        } finally {
+            if ($track) {
+                $attempt = $db->get_where('mail_attempts',['id'=>$id])->row_array();
+                $db->where('appointment_id',$appointment)->update('cancellation_history',
+                    ['mail'=>$attempt['state'] ?? 'uncertain']);
+            }
+        }
     }
 
     /** Serialize only the reservation of an admin probe, not the SMTP call. */

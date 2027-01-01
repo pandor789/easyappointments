@@ -295,86 +295,89 @@ class Caldav_journal
         return true;
     }
 
-    /** Read-only migration inventory; never infer ownership from title or time. */
-    public const REMOTE_CANCEL_DELAY = 60;
     public const REMOTE_CANCEL_BATCH = 3;
 
-    /** Explicit, source-bound opt-in. A mirror must be verified after opt-in before cancellation is eligible. */
+    /** Verified mirrors follow Baikal by default. Keep explicit opt-outs and source restrictions. */
     public static function remoteCancellationSince(array $provider): ?string
     {
         if (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync'])) return null;
-        $stored = json_decode((string) setting('owavi_remote_cancel_' . $provider['id'], ''), true);
+        $value = setting('owavi_remote_cancel_' . $provider['id']);
+        if ($value === null) return '1970-01-01 00:00:00';
+        $stored = json_decode((string)$value,true);
         return is_array($stored) && ($stored['source'] ?? '') === self::source($provider['settings']) &&
             is_string($stored['enabled_at'] ?? null) ? $stored['enabled_at'] : null;
     }
 
-    /** Caller holds the common lock and has reloaded the authorized provider. */
     public static function setRemoteCancellation(array $provider, bool $enabled): void
     {
-        if ($enabled && (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync']) ||
-            !filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN))) {
-            throw new RuntimeException('A connected CalDAV calendar and enabled customer notifications are required.');
+        if ($enabled && (empty($provider['settings']['caldav_sync']) || !empty($provider['settings']['google_sync']))) {
+            throw new RuntimeException('Connect a CalDAV calendar first.');
         }
-        // Re-saving an already enabled setting must not reset its baseline.
-        if ($enabled && self::remoteCancellationSince($provider)) return;
         setting(['owavi_remote_cancel_' . $provider['id'] => $enabled ? json_encode([
             'source' => self::source($provider['settings']), 'enabled_at' => gmdate('Y-m-d H:i:s'),
-        ], JSON_THROW_ON_ERROR) : '']);
+        ], JSON_THROW_ON_ERROR) : 'off']);
     }
 
-    /** No legacy, held, local-edit, historical or past appointment can be automatically cancelled. */
+    /** No transport guess, duplicate claim, unverified import or outstanding local edit is a deletion. */
     public static function cancellationCandidate(array $provider, array $local, ?array $state, ?array $revision): bool
     {
-        $since = self::remoteCancellationSince($provider);
-        if (!$since || !$state || !empty($local['is_unavailability']) || empty($local['id_users_customer']) ||
-            empty($local['id_services']) || (int) $local['id_users_provider'] !== (int) $provider['id'] ||
-            (int) $state['appointment_id'] !== (int) $local['id'] ||
+        if (!$state || !self::remoteCancellationSince($provider) || !empty($local['is_unavailability']) ||
+            !empty($local['owavi_local_restore']) || !empty($local['id_google_calendar']) ||
+            empty($local['id_users_customer']) || empty($local['id_services']) ||
+            (int)$local['id_users_provider'] !== (int)$provider['id'] ||
+            (int)$state['provider_id'] !== (int)$provider['id'] ||
+            (int)$state['appointment_id'] !== (int)$local['id'] ||
             $state['source_key'] !== self::source($provider['settings']) || $state['ownership'] !== 'owned' ||
             $state['record_kind'] !== 'appointment' || empty($state['remote_etag']) || empty($state['local_hash']) ||
             $state['uid'] !== ($local['id_caldav_calendar'] ?? '') ||
-            !hash_equals($state['local_hash'], self::localHash($local)) ||
-            $state['updated_at'] < $since ||
-            $local['start_datetime'] <= (new DateTimeImmutable('now', new DateTimeZone($provider['timezone'])))->format('Y-m-d H:i:s')) return false;
-        if ($state['state'] !== 'clean' && !($state['state'] === 'conflict' && $state['action'] === 'review' &&
-            in_array($state['reason'], ['remote_cancel_pending_missing', 'remote_cancel_pending_status'], true))) return false;
-        // Do not automatically erase a booking if no customer cancellation email can be addressed.
-        if (!filter_var(setting('customer_notifications'), FILTER_VALIDATE_BOOLEAN)) return false;
-        $customer = self::db()->select('email')->get_where('users', ['id' => (int) $local['id_users_customer']])->row_array();
-        if (!filter_var($customer['email'] ?? '', FILTER_VALIDATE_EMAIL)) return false;
+            !hash_equals($state['local_hash'],self::localHash($local))) return false;
+        $clean = $state['state'] === 'clean' && !$state['action'];
+        $recover = $state['state'] === 'conflict' && $state['action'] === 'review' &&
+            in_array($state['reason'],['remote_cancelled_or_missing','remote_cancel_pending_missing',
+                'remote_cancel_pending_status','remote_cancel_batch_review'],true);
+        if (!$clean && !$recover) return false;
+        $uid = $state['uid'];
+        $id = (int)$local['id'];
+        $ns = self::instanceId();
+        $kind = self::identityKind($uid,$id,$ns);
+        if (!$kind || ($kind === 'instance' && $uid !== self::composeUid($ns,$id,$local['create_datetime'] ?? ''))) return false;
         if ($revision !== null && (($revision['event']['status'] ?? '') !== 'CANCELLED' ||
-            ($revision['event']['id'] ?? '') !== $state['uid'] || !empty($revision['recurring']))) return false;
-        return true;
+            ($revision['event']['id'] ?? '') !== $uid || !empty($revision['recurring']) ||
+            (!empty($revision['instance']) && $revision['instance'] !== $ns))) return false;
+        return !self::db()->where('source_key',$state['source_key'])->where('uid',$uid)->where('id !=',$state['id'])
+                ->count_all_results('caldav_journal') &&
+            !self::db()->where('id_users_provider',$provider['id'])->where('id_caldav_calendar',$uid)->where('id !=',$id)
+                ->count_all_results('appointments');
     }
 
-    /** Called only after a complete report and independent UID query. No remote write. */
-    public static function observeRemoteCancellation(array $provider, array $local, array $state, ?array $revision): void
+    /** A complete REPORT and two independent UID reads are required, in one sync for a single deletion. */
+    public static function observeRemoteCancellation(array $provider, array $local, array $state, ?array $revision, bool $batch = false): void
     {
-        if (!self::cancellationCandidate($provider, $local, $state, $revision)) {
-            self::review($provider, $local, 'remote_cancelled_or_missing');
+        if ($batch && $revision === null && $state['reason'] !== 'remote_batch_recheck') {
+            // A whole collection disappearing warrants another successful cycle, not a conflict dialog.
+            self::write(['id'=>$state['id']], ['state'=>'clean','action'=>null,'reason'=>'remote_batch_recheck']);
             return;
         }
-        $reason = $revision === null ? 'remote_cancel_pending_missing' : 'remote_cancel_pending_status';
-        if ($state['state'] !== 'conflict' || $state['reason'] !== $reason) {
-            self::review($provider, $local, $reason);
-            return;
-        }
-        if (time() - strtotime($state['updated_at'] . ' UTC') < self::REMOTE_CANCEL_DELAY) return;
-
-        // Last direct proof immediately before cancellation, even when the original slot was moved out of the report.
-        $latest = get_instance()->caldav_sync->get_event_revision($provider, $state['uid']);
-        if (($revision === null) !== ($latest === null) || !self::cancellationCandidate($provider, $local, $state, $latest)) return;
-        self::atomicRemote(function () use ($provider, $local, $state, $latest) {
-            $fresh = self::local((int) $local['id']);
-            if (!$fresh || !self::cancellationCandidate($provider, $fresh, $state, $latest)) {
-                throw new RuntimeException('Local appointment changed during remote cancellation.');
+        $latest = get_instance()->caldav_sync->get_event_revision($provider,$state['uid']);
+        if (($revision === null) !== ($latest === null) || ($revision['etag'] ?? null) !== ($latest['etag'] ?? null) ||
+            !self::cancellationCandidate($provider,$local,$state,$latest)) return;
+        self::atomicRemote(function () use ($provider,$local,$state,$latest) {
+            $id = (int)$local['id'];
+            $db = self::db();
+            $fresh = $db->query('SELECT * FROM '.$db->dbprefix('appointments').' WHERE id=? FOR UPDATE',[$id])->row_array();
+            $journal = self::row($provider,$id);
+            if (!$fresh || !$journal || $journal['id'] != $state['id'] || $journal['remote_etag'] !== $state['remote_etag'] ||
+                !self::cancellationCandidate($provider,$fresh,$journal,$latest)) {
+                throw new RuntimeException('Booking changed during remote cancellation.');
             }
-            // Persist the cancellation email and verified tombstone in the same DB transaction as removal.
-            Appointment_notification_outbox::enqueue($fresh, 'delete', true, 'Annulation depuis le calendrier synchronisé.');
-            get_instance()->appointments_model->delete((int) $fresh['id']);
-            self::write(['id' => $state['id']], [
-                'state' => 'deleted', 'action' => null, 'attempts' => 0, 'retry_at' => null,
-                'reason' => 'remote_cancel_confirmed',
-                'remote_etag' => $latest['etag'] ?? $state['remote_etag'],
+            require_once APPPATH . 'libraries/Cancellation_history.php';
+            Cancellation_history::record($provider,$fresh,$latest === null ? 'missing' : 'cancelled');
+            get_instance()->appointments_model->delete($id);
+            if (self::local($id)) throw new RuntimeException('Cancellation failed.');
+            self::write(['id'=>$state['id']], [
+                'state'=>'deleted','action'=>null,'attempts'=>0,'retry_at'=>null,
+                'reason'=>'remote_cancel_confirmed','remote_start'=>$fresh['start_datetime'],'remote_end'=>$fresh['end_datetime'],
+                'remote_etag'=>$latest['etag'] ?? $state['remote_etag'],
             ]);
         });
     }

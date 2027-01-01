@@ -544,7 +544,9 @@ App.Pages.CaldavSettings = (function () {
         const list = document.getElementById('remote-cancellations-list');
         if (list) {
             list.replaceChildren();
-            const mailStates = {waiting:t('notification en attente','notification waiting'),verified:t('notification vérifiée','notification verified'),
+            const mailStates = {accepted:t('transmis au serveur de messagerie','submitted to mail server'),
+                past:t('déjà commencé, sans envoi','already started, no email'),disabled:t('envoi désactivé','notifications disabled'),
+                no_address:t('sans adresse valide','no valid email'),started:t('tentative sans confirmation','unconfirmed attempt'),waiting:t('notification en attente','notification waiting'),verified:t('notification vérifiée','notification verified'),
                 sending:t('envoi en cours','sending'),sent:t('traitement de notification terminé','notification processed'),
                 uncertain:t('envoi incertain','delivery uncertain'),superseded:t('notification remplacée','notification superseded')};
             if (!recent.length) {
@@ -613,7 +615,7 @@ App.Pages.CaldavSettings = (function () {
         $('#remote-cancel-save').on('click', () => {
             const enabled = $('#remote-cancel-enabled').prop('checked');
             if (enabled && !current?.remote_cancellation_enabled &&
-                !window.confirm(t('Autoriser les futures annulations vérifiées de rendez-vous clients depuis ce calendrier Baïkal ? Effectuez une synchronisation réussie après activation.', 'Allow future verified customer appointment cancellations from this Baikal calendar? Run a successful sync after enabling.'))) {
+                !window.confirm(t('Appliquer les suppressions vérifiées dès la prochaine synchronisation, y compris les annulations en attente ?', 'Apply verified cancellations at the next sync, including previously pending ones?'))) {
                 $('#remote-cancel-enabled').prop('checked', Boolean(current?.remote_cancellation_enabled)); return;
             }
             run(async () => {
