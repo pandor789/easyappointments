@@ -12,7 +12,7 @@ final class Agenda_cleanup
     }
 
     /** Caller holds the calendar advisory lock for writes. Only eligible IDs enter the batch. */
-    public static function plan(array $provider, bool $includeMissing = false, string $mode = 'standard'): array
+    public static function plan(array $provider, bool $includeMissing = false, string $mode = 'standard', int $customerId = 0): array
     {
         if (!in_array($mode, ['standard', 'protected', 'all'], true)) {
             throw new InvalidArgumentException('Choose a valid calendar scope.');
@@ -28,6 +28,7 @@ final class Agenda_cleanup
         $google = filter_var($settings['google_sync'] ?? false,FILTER_VALIDATE_BOOLEAN);
         $emailOn = filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN);
         $role = $app->customers_model->get_customer_role_id();
+        if ($customerId) $db->where('a.id_users_customer',$customerId);
         $rows = $db->select('a.*, c.email AS recipient, c.id_roles AS customer_role, c.first_name AS client_first, c.last_name AS client_last')
             ->from('appointments a')->join('users c','c.id = a.id_users_customer','left')
             ->where('a.is_unavailability',0)->where('a.id_users_provider',$id)
@@ -56,7 +57,7 @@ final class Agenda_cleanup
         $prior = $future = $blocked = $missing = $mirrors = $protected = $chosenProtected = 0;
         $name = trim($provider['first_name'].' '.$provider['last_name']);
         $zoneName = $provider['timezone'];
-        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing,$mode,$namespace];
+        $context = [session('user_id'),$id,$name,$zoneName,$source,$google,$emailOn,$includeMissing,$mode,$namespace,$customerId];
         foreach ($rows as $a) {
             $aid = (int) $a['id'];
             $journal = $history[$aid] ?? [];
@@ -123,7 +124,7 @@ final class Agenda_cleanup
         } . $id . ($includeMissing ? ' SANS EMAIL' : '');
         $fingerprint = self::digest([$context,$all]);
         $next = self::digest([$context,$remaining]);
-        return compact('mode','protected','chosenProtected','items','fingerprint','next','name','blocked','future','prior','missing','reason','phrase','dav',
+        return compact('customerId','mode','protected','chosenProtected','items','fingerprint','next','name','blocked','future','prior','missing','reason','phrase','dav',
             'includeMissing','selectedCount','notify','details','mirrors','zoneName');
     }
 
@@ -286,7 +287,7 @@ final class Agenda_cleanup
                     throw new RuntimeException('Calendar intent could not be scoped.');
                 }
             }
-            $next = self::plan($provider,$plan['includeMissing'],$plan['mode']);
+            $next = self::plan($provider,$plan['includeMissing'],$plan['mode'],$plan['customerId']);
             if (!hash_equals($plan['next'],$next['fingerprint']) || !$db->trans_status() || !$db->trans_commit()) {
                 throw new RuntimeException('Agenda changed during processing.');
             }
@@ -300,12 +301,13 @@ final class Agenda_cleanup
     private const ALL_TICKET = 'rdv_every_provider_preview';
 
     /** Called under the same advisory lock as sync and the mail worker. No customer data leaves the server. */
-    private static function allProviders(): array
+    private static function allProviders(int $customerId = 0): array
     {
         $app = get_instance();
         $plans = $summary = $scopes = [];
         $count = $prior = $missing = $notify = $mirrors = $legacy = $preserved = 0;
         $mailOff = false;
+        if ($customerId) $app->db->where('id_users_customer',$customerId);
         $ids = $app->db->distinct()->select('id_users_provider')->where('is_unavailability',0)
             ->order_by('id_users_provider','ASC')->get('appointments')->result_array();
         foreach ($ids as $owner) {
@@ -315,7 +317,7 @@ final class Agenda_cleanup
             if ((int)$provider['id_roles'] !== (int)$app->providers_model->get_provider_role_id()) {
                 throw new RuntimeException('Invalid provider.');
             }
-            $plan = self::plan($provider,true,'all');
+            $plan = self::plan($provider,true,'all',$customerId);
             $old = 0;
             $review = [];
             foreach ($plan['details'] as $detail) {
@@ -386,13 +388,27 @@ final class Agenda_cleanup
     private const RESET_TICKET = 'rdv_data_reset_preview';
 
     /** Nothing identifying a customer or a message is exposed by this preview. */
-    private static function resetPlan(int $role): array
+    private static function resetPlan(int $role, ?int $scope): array
     {
         $db = get_instance()->db;
-        [$agenda, $plans] = self::allProviders();
+        $customerId = $scope ?? 0;
+        [$agenda, $plans] = self::allProviders($customerId);
+        if ($customerId) $db->where('id',$customerId);
         $customers = $db->where('id_roles',$role)->order_by('id')->get('users')->result_array();
+        if ($customerId && count($customers)!==1) throw new DomainException('Customer unavailable.');
         $jobs = $db->order_by('appointment_id')->get('appointment_notification_outbox')->result_array();
+        if ($customerId) $db->where('customer_id',$customerId);
         $history = $db->order_by('appointment_id')->get('cancellation_history')->result_array();
+        if ($customerId) {
+            $active = $db->select('id')->where('id_users_customer',$customerId)->where('is_unavailability',0)
+                ->get('appointments')->result_array();
+            $owned = array_flip(array_merge(array_column($active,'id'),array_column($history,'appointment_id')));
+            $jobs = array_filter($jobs,static function($job) use ($owned,$customerId) {
+                if (isset($owned[$job['appointment_id']])) return true;
+                $data = json_decode($job['snapshot'] ?? '',true);
+                return $job['kind']==='delete' && (int)($data['id_users_customer']??0)===$customerId;
+            });
+        }
         $pending = $uncertain = 0;
         $mail = [];
         foreach ($jobs as $job) {
@@ -410,21 +426,27 @@ final class Agenda_cleanup
             'phrase'=>($customers || $agenda['count'] || $jobs || $history) ?
                 (config('language') === 'french' ? 'TOUT EFFACER' : 'ERASE ALL') : null,
         ];
-        $fingerprint = self::digest(['reset-v1',session('user_id'),$role,$customers,$agenda['fingerprint'],$mail,$preview,$history]);
+        if ($scope !== null) {
+            $preview['phrase'] = $customers ? 'erase-'.($customerId ?: 'all') : null;
+            $preview['label'] = $customerId ? trim($customers[0]['first_name'].' '.$customers[0]['last_name']) : '';
+            $preview['eligible'] = $agenda['mailOff'] ? 0 : $agenda['notify'];
+        }
+        $fingerprint = self::digest(['reset-v2',$scope,session('user_id'),$role,$customers,$agenda['fingerprint'],$mail,$preview,$history]);
         return [$preview,$fingerprint,$plans,array_column($customers,'id'),array_column($jobs,'appointment_id'),$history];
     }
 
     /** Explicit all-provider reset. No SMTP or DAV transport in the transaction. */
-    public static function resetData(bool $execute, string $token, string $confirmation): array
+    public static function resetData(bool $execute, string $token, string $confirmation, ?int $scope = null, bool $notify = false): array
     {
         $app = get_instance();
         $db = $app->db;
         $role = (int)$app->customers_model->get_customer_role_id();
+        $deliveries = [];
         if (!$role) throw new RuntimeException('Invalid customer role.');
         Caldav_journal::lock();
         try {
             if (!$execute) {
-                [$preview,$fingerprint] = self::resetPlan($role);
+                [$preview,$fingerprint] = self::resetPlan($role,$scope);
                 $ticket = bin2hex(random_bytes(24));
                 session([self::RESET_TICKET=>['token'=>$ticket,'fingerprint'=>$fingerprint,'expires'=>time()+600]]);
                 return $preview + ['ticket'=>$ticket];
@@ -439,17 +461,30 @@ final class Agenda_cleanup
                 $db->query('SELECT id FROM '.$db->dbprefix('users').' WHERE id_roles = ? ORDER BY id FOR UPDATE',[$role]);
                 $db->query('SELECT id FROM '.$db->dbprefix('appointments').' ORDER BY id FOR UPDATE');
                 $db->query('SELECT appointment_id FROM '.$db->dbprefix('appointment_notification_outbox').' FOR UPDATE');
-                [$preview,$fingerprint,$plans,$ids,$jobIds,$history] = self::resetPlan($role);
+                [$preview,$fingerprint,$plans,$ids,$jobIds,$history] = self::resetPlan($role,$scope);
                 if (!$preview['phrase'] || $confirmation !== $preview['phrase'] ||
                     !hash_equals($ticket['fingerprint'],$fingerprint)) throw new RuntimeException('Refresh preview.');
 
+                // Keep contact data only in process memory until commit. Never leave a job relying on a deleted user.
+                $send = $notify && !empty($preview['eligible']);
+                if ($send) $app->load->model('services_model');
                 $processed = 0;
                 foreach ($plans as [$provider,$plan]) {
                     while ($plan['items']) {
+                        if ($send) foreach ($plan['items'] as $item) {
+                            if (!$item['future'] || $item['silent']) continue;
+                            try {
+                                $booking = $app->appointments_model->find($item['id']);
+                                $customer = $app->customers_model->find((int)$booking['id_users_customer']);
+                                if (!hash_equals($item['recipient'],hash('sha256',$customer['email']))) continue;
+                                $deliveries[] = [$booking,$app->services_model->find((int)$booking['id_services']),$provider,$customer];
+                            } catch (Throwable $e) { /* Count missing data as unconfirmed, without vetoing deletion. */ }
+                        }
                         $processed += count($plan['items']);
                         [$plan] = self::applyBatch($provider,$plan,true);
                     }
                 }
+                if ($scope) $db->where('id_users_customer',$scope);
                 if ($processed !== $preview['count'] || $db->where('is_unavailability',0)->count_all_results('appointments')) {
                     throw new RuntimeException('Incomplete appointment reset.');
                 }
@@ -467,8 +502,9 @@ final class Agenda_cleanup
                     // Use the role-scoped customer model, including its consent anonymisation.
                     foreach ($chunk as $id) $app->customers_model->delete((int)$id);
                 }
+                if ($scope) $db->where('id',$scope);
                 if ($db->where('id_roles',$role)->count_all_results('users') ||
-                    $db->count_all('appointment_notification_outbox') ||
+                    (!$scope && $db->count_all('appointment_notification_outbox')) ||
                     !$db->insert('mail_attempts',['kind'=>'reset','audience'=>'admin','staff_id'=>(int)session('user_id'),
                         'state'=>'discarded','created_at'=>gmdate('Y-m-d H:i:s')]) ||
                     !$db->trans_status() || !$db->trans_commit()) throw new RuntimeException('Incomplete data reset.');
@@ -478,7 +514,18 @@ final class Agenda_cleanup
             }
             session([self::RESET_TICKET=>null,self::ALL_TICKET=>null,self::TICKET=>null]);
             unset($preview['phrase']);
-            return $preview;
         } finally { Caldav_journal::unlock(); }
+        if ($scope !== null) {
+            $accepted = 0;
+            foreach ($deliveries as $delivery) {
+                try {
+                    $app->load->library('notifications');
+                    if ($app->notifications->notifyCancellation(...$delivery)) ++$accepted;
+                } catch (Throwable $e) { /* The local transaction has already committed. */ }
+            }
+            $preview['accepted'] = $accepted;
+            $preview['unconfirmed'] = $send ? $preview['eligible'] - $accepted : 0;
+        }
+        return $preview;
     }
 }

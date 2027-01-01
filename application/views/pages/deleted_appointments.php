@@ -60,6 +60,9 @@ $labels = [
                 <?php if (can('edit',PRIV_SYSTEM_SETTINGS)): ?><a class="small" href="<?= e(site_url('mail_center?appointment='.$id)) ?>"><?= $t('Journal des envois','Mail log') ?></a><?php endif; ?>
             </div>
             <div class="col-12 col-lg-3 d-flex gap-2 flex-wrap">
+                <?php if ($r['can_notify']): ?>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-open="notify" aria-controls="notify-<?= $id ?>" aria-expanded="false"><?= $t('Prévenir le client','Notify customer') ?></button>
+                <?php endif; ?>
                 <?php if ($r['can_restore']): ?>
                 <button type="button" class="btn btn-sm btn-outline-primary" data-open="restore" aria-controls="restore-<?= $id ?>" aria-expanded="false"><?= $t('Modifier et restaurer','Edit and restore') ?></button>
                 <?php endif; ?>
@@ -68,6 +71,13 @@ $labels = [
                 <?php endif; ?>
             </div>
         </div>
+        <?php if ($r['can_notify']): ?>
+        <form id="notify-<?= $id ?>" data-mode="notify" class="rounded bg-light p-3 mt-3" method="post" hidden>
+            <p><?= $t('Envoyer l’annulation à l’adresse actuelle du client ?','Send the cancellation to the current customer address?') ?></p>
+            <button type="submit" class="btn btn-primary"><?= $t('Envoyer','Send') ?></button>
+            <button type="button" data-close class="btn btn-light"><?= $t('Annuler','Cancel') ?></button>
+        </form>
+        <?php endif; ?>
         <?php if ($r['can_restore']): ?>
         <form id="restore-<?= $id ?>" data-mode="restore" class="rounded bg-light p-3 mt-3" method="post" hidden>
             <label for="when-<?= $id ?>"><?= $t('Nouveau créneau','New start') ?> · <?= e($d['timezone']) ?> · <?= (int)$r['service']['duration'] ?> min</label>

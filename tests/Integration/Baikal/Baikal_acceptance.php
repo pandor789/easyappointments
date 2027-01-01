@@ -960,37 +960,30 @@ class Baikal_acceptance extends EA_Controller
             Caldav_journal::row($this->provider, $deleteId)['state'] === 'deleted', 'Owned cancellation reconciliation failed.');
         $this->passed('Explicit local cancellation automatically removes only the owned mirror after revision check');
 
-        // Explicit opt-out is persistent. No opted-out calendar is migrated to automatic cancellation.
-        $this->verify((bool)Caldav_journal::remoteCancellationSince($this->provider),'Automatic cancellation not enabled by default.');
-        Caldav_journal::setRemoteCancellation($this->provider,false);
-        $remote = $this->remote->get($href);
-        $cancelled = Reader::read((string) $remote->getBody());
-        $cancelled->VEVENT->STATUS = 'CANCELLED';
-        $this->put($href, $cancelled->serialize(), $remote->getHeaderLine('ETag'));
-        $this->sync(false, 'manual review');
-        $this->verify($this->appointments_model->find($id)['id_caldav_calendar'] === $uid, 'Remote cancellation lost appointment.');
+        setting(['owavi_remote_cancel_'.$this->provider['id']=>'','customer_notifications'=>'0']);
+        $edit = $this->appointments_model->find($id);
+        $edit['notes']='Last local edit';
+        $this->appointments_model->save($edit);
         $this->remove($href);
-        $this->sync(false, 'manual review');
-        $this->verify($this->appointments_model->find($id)['id_caldav_calendar'] === $uid, 'Remote removal lost appointment.');
-        $this->passed('Explicit opt-out preserves the local booking for manual review');
+        $this->sync();
+        $this->sync();
+        $archive = $this->db->get_where('cancellation_history',['appointment_id'=>$id])->row_array();
+        $this->verify(!$this->appointments_model->get(['id'=>$id]) && $archive &&
+            json_decode($archive['snapshot'],true)['notes']===$edit['notes'] &&
+            !$this->caldav_sync->get_event_revision($this->provider,$uid),'Queued local change resurrected a deleted appointment.');
+        Cancellation_history::purge($archive);
+        $this->passed('Confirmed Baikal removal wins over a queued edit and legacy opt-out, preserving only a recoverable archive');
 
-        // An explicit choice of a new slot can recover a missing owned mirror,
-        // without ever modifying a foreign resource.
-        $restored = $this->appointments_model->find($id);
-        $restored['start_datetime'] = $this->day(5, '17:00:00');
-        $restored['end_datetime'] = $this->day(5, '17:30:00');
-        $this->appointments_model->save($restored);
+        $localId=$this->appointments_model->save([
+            'id_users_provider'=>$this->provider['id'],'id_users_customer'=>$customer['id'],'id_services'=>$service['id'],
+            'start_datetime'=>$this->day(5,'17:00:00'),'end_datetime'=>$this->day(5,'17:30:00')]);
         $this->sync();
-        $this->verify($this->caldav_sync->get_event($this->provider, $uid)['start_datetime'] === $restored['start_datetime'] &&
-            Caldav_journal::row($this->provider, $id)['state'] === 'clean', 'Explicit replan did not restore the owned mirror.');
-        $this->passed('Explicit new slot safely recreates a missing owned mirror');
-        $appointment = $this->appointments_model->find($id);
-        $this->appointments_model->delete($id);
-        $this->synchronization->sync_appointment_deleted($appointment, $this->provider);
-        $this->verify($this->remote->get($href, ['http_errors' => false])->getStatusCode() === 404,
-            'EA deletion hook did not delete remote appointment.');
+        $appointment=$this->appointments_model->find($localId);
+        $this->appointments_model->delete($localId);
+        $this->synchronization->sync_appointment_deleted($appointment,$this->provider);
         $this->sync();
-        $this->verify($this->appointments_model->get() === [], 'Deleted appointment reappeared.');
+        $this->verify(!$this->caldav_sync->get_event_revision($this->provider,$appointment['id_caldav_calendar']) &&
+            !$this->appointments_model->get(), 'Deleted appointment reappeared.');
         $this->passed('EA deletion removes remote appointment and does not recreate it');
         $this->notificationFlow($service, $customer);
     }
@@ -1181,11 +1174,8 @@ class Baikal_acceptance extends EA_Controller
             'Verified cancellation email not sent or retained sensitive snapshot.');
         $this->passed('Customer cancels via POST from the emailed link; verified DAV deletion precedes SMTP delivery');
 
-        // Real remote rescheduling and deletion: opt-in policy, verified ownership, two independent reads, SMTP.
+        // Real remote rescheduling and deletion: verified ownership, two independent reads, SMTP.
         $pid = (int) $this->provider['id'];
-        $this->verify(!Caldav_journal::remoteCancellationSince($this->provider), 'Explicit opt-out was lost.');
-        $policy = $post('caldav_settings/cancellation_policy', ['provider_id' => $pid, 'enabled' => '1', 'confirm' => '1']);
-        $this->verify($policy['remote_cancellation_enabled'] === true, 'Explicit opt-in failed.');
         $post('caldav_settings/identity', ['provider_id' => $pid, 'ea_name' => 'OWAVI RDV',
             'baikal_name' => 'Personnel CI', 'title_format' => 'service_client']);
         $remoteId = Appointment_notification_outbox::withIntent('save', false, '', fn() => $this->appointments_model->save([
@@ -1269,12 +1259,6 @@ class Baikal_acceptance extends EA_Controller
         }
         $beforeBatch = count($messages());
         $this->sync();
-        foreach ($batch as $batchId) {
-            $this->verify($this->appointments_model->find($batchId) &&
-                Caldav_journal::row($this->provider,$batchId)['reason']==='remote_batch_recheck' &&
-                !$job($batchId),'Batch did not wait for an independent cycle.');
-        }
-        $this->sync();
         $this->verify(count($messages())===$beforeBatch,'Sync should not contact SMTP.');
         $historyRow=fn($id)=>$this->db->get_where('cancellation_history',['appointment_id'=>$id])->row_array();
         $historyUrl='deleted_appointments/apply';
@@ -1336,6 +1320,14 @@ class Baikal_acceptance extends EA_Controller
         $this->verify(!$this->appointments_model->get(['id'=>$without]) && $historyRow($without)['mail']==='no_address' &&
             !$job($without),'Missing customer email or old conflict prevented cancellation.');
         $this->db->update('users',['email'=>$customer['email']],['id'=>$customer['id']]);
+        $historyHtml=(string)($this->webGet)('deleted_appointments')->getBody();
+        preg_match('/data-booking="'.$without.'" data-revision="([0-9a-f]{64})"/',$historyHtml,$match);
+        $retry=['action'=>'notify','appointment_id'=>$without,'confirm'=>'notify-'.$without,'revision'=>$match[1]??''];
+        $this->verify(str_contains($historyHtml,'id="notify-'.$without.'"'),'Corrected recipient action missing.');
+        $post($historyUrl,$retry);
+        $this->verify($historyRow($without)['mail']==='accepted' &&
+            ($this->guardedPost)($historyUrl,$retry)->getStatusCode()===409,'Correction was not delivered once.');
+        $this->passed('Explicit customer notification after address repair, no double send');
         $silentId=$createHistory(24);
         $this->sync();
         $this->remove(rawurlencode($this->appointments_model->find($silentId)['id_caldav_calendar']).'.ics');
@@ -1355,8 +1347,6 @@ class Baikal_acceptance extends EA_Controller
         $eraseHistory($failedId);
         $this->verify(!$historyRow($failedId) && !$job($failedId),'Uncertain mail blocked purge.');
         $this->passed('Old verified conflict automatically cleared with no email, disabled mail nonblocking, uncertain job purged');
-        $this->verify($post('caldav_settings/cancellation_policy', ['provider_id' => $pid, 'enabled' => '0'])['remote_cancellation_enabled'] === false,
-            'Disable cancellation policy failed.');
         $this->passed('Named DAV mirror without invitations, remote move and two-read cancellation delivered verified SMTP once');
 
         // Isolated fixture: direct conflict cancellation, then a confirmed bulk action.
@@ -1369,8 +1359,7 @@ class Baikal_acceptance extends EA_Controller
         $conflictId = $new(29, '09');
         $this->sync();
         $conflictRecord = $this->appointments_model->find($conflictId);
-        $this->remove(rawurlencode($conflictRecord['id_caldav_calendar']) . '.ics');
-        $this->sync(false, 'manual review');
+        Caldav_journal::review($this->provider,$conflictRecord,'external_overlap');
         $conflictResult = ($this->webGet)('caldav/conflicts/' . $pid);
         $conflictRows = json_decode((string) $conflictResult->getBody(), true)['conflicts'];
         $this->verify(in_array($conflictId, array_column(array_filter($conflictRows, fn($r) => $r['can_cancel']), 'appointment_id'), true),
@@ -1930,6 +1919,44 @@ class Baikal_acceptance extends EA_Controller
             'External copy changed, owned copy left or unexpected emails.');
         $this->passed('Full reset: two providers, disabled mail, no address, protected and verified reservations, external copies preserved');
         setting(['customer_notifications'=>'1']);
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $single=$newLocal('a','erase-one@example.org');
+        $other=$newLocal('b','');
+        $oneId=(int)$this->appointments_model->find($single)['id_users_customer'];
+        $this->db->insert('appointments',array_replace($fixture,['id_users_customer'=>$oneId,
+            'id_users_provider'=>$peer,'hash'=>'cascadepast1','start_datetime'=>$this->day(-3,'09:00:00'),
+            'end_datetime'=>$this->day(-3,'09:30:00')]));
+        $route='data_maintenance/erase_customers';
+        $one=['scope'=>'one','customer_id'=>$oneId];
+        $all=['scope'=>'all'];
+        $getPlan=fn($params)=>$post($route,$params+['action'=>'preview'])['result'];
+        $execute=fn($params,$p)=>$params+['action'=>'execute','ticket'=>$p['ticket'],'confirm'=>'erase-'.($params['customer_id']??'all')];
+        $this->verify(($this->webGet)($route)->getStatusCode()===405 &&
+            ($this->guardedPost)($route,['scope'=>'one','customer_id'=>0,'action'=>'preview'])->getStatusCode()===400 &&
+            ($this->guardedPost)($route,['scope'=>'all','customer_id'=>$oneId,'action'=>'preview'])->getStatusCode()===400,
+            'Missing or mixed scope allowed.');
+        $p=$getPlan($one);
+        $this->verify($p['customers']===1 && $p['count']===2 && $p['eligible']===1 && $p['prior']===1 &&
+            ($this->guardedPost)($route,$execute($all,$p))->getStatusCode()===409,'Single preview expanded to all.');
+        $this->db->update('appointments',['notes'=>'changed after preview'],['id'=>$single]);
+        $this->verify(($this->guardedPost)($route,$execute($one,$p))->getStatusCode()===409,'Stale cascade accepted.');
+        $request=$execute($one,$getPlan($one))+['notify'=>'1'];
+        $mailBefore=count($inbox());
+        $done=$post($route,$request)['result'];
+        $this->verify($done['accepted']===1 && count($inbox())===$mailBefore+1 &&
+            !$this->db->where('id_users_customer',$oneId)->count_all_results('appointments') &&
+            !$this->db->where('id',$oneId)->count_all_results('users') && $this->appointments_model->find($other) &&
+            $this->unavailabilities_model->find($blocked) && ($this->guardedPost)($route,$request)->getStatusCode()===409,
+            'Single cascade scope, replay, or customer email failed: '.json_encode($done));
+        $this->passed('Customers: one action across two providers, upcoming customer email only, other client and block preserved');
+        $newLocal('c','silent-all@example.org');
+        $done=$post($route,$execute($all,$getPlan($all))+['notify'=>'0'])['result'];
+        $this->verify($done['customers']===2 && $done['count']===2 && !$this->customers_model->get() &&
+            !$this->db->where('is_unavailability',0)->count_all_results('appointments') &&
+            count($inbox())===$mailBefore+1 && $this->unavailabilities_model->find($blocked) &&
+            $this->remote->get('untrusted-fixture.ics')->getHeaderLine('ETag')===$etag,'Global customer deletion failed.');
+        $this->passed('Customers: one confirmation for all, missing address, mail waived, external resource unchanged');
         $this->customers_model->save($customer);
         $this->remove($forged.'.ics');
         $this->unavailabilities_model->delete($blocked);

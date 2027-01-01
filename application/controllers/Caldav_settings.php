@@ -137,21 +137,10 @@ class Caldav_settings extends EA_Controller
         } finally { Caldav_journal::unlock(); }
     }
 
-    /** Separate opt-in: the setting itself never synchronizes, sends email or cancels an event. */
+    /** Stale browsers cannot re-enable the old conflict policy. */
     public function cancellation_policy(): void
     {
-        if ($this->input->method() !== 'post') show_error('Method not allowed', 405);
-        Caldav_journal::lock();
-        try {
-            $provider = $this->provider();
-            $enabled = request('enabled');
-            if (!in_array($enabled, ['0', '1'], true)) throw new InvalidArgumentException('Invalid policy.');
-            if ($enabled === '1' && request('confirm') !== '1') throw new InvalidArgumentException('Confirmation required.');
-            Caldav_journal::setRemoteCancellation($provider, $enabled === '1');
-            json_response(['success' => true, 'remote_cancellation_enabled' => (bool) Caldav_journal::remoteCancellationSince($provider)]);
-        } catch (Throwable $e) {
-            json_response(['success' => false, 'message' => config('language') === 'french' ? 'Vérifiez la connexion Baïkal et la confirmation.' : 'Policy unchanged: check Baikal connection and confirmation.'], 400);
-        } finally { Caldav_journal::unlock(); }
+        json_response(['success'=>false,'message'=>'Refresh the integration page.'],410);
     }
 
     /** Issue or revoke a single provider's private subscription; no calendar changes. */
@@ -240,7 +229,7 @@ class Caldav_settings extends EA_Controller
                 'last_success' => $last_success, 'outlook' => Outlook_calendar_store::status($provider),
                 'notifications' => Calendar_supervision::notificationStatus($provider),
                 'identity' => Calendar_identity::preferences($provider),
-                'remote_cancellation_enabled' => (bool) Caldav_journal::remoteCancellationSince($provider),
+                'remote_cancellation_enabled' => $enabled && empty($settings['google_sync']),
                 'remote_cancellations' => $remote_cancellations,
                 'subscription_enabled' => Calendar_subscription::enabled((int) $provider['id'])]);
         } catch (Throwable $e) {

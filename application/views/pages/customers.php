@@ -13,9 +13,25 @@
         <a class="btn btn-outline-primary" id="archive-customers" href="<?= site_url('data_maintenance') ?>#customer-archive">
                 <i class="fas fa-file-export me-2" aria-hidden="true"></i><?= config('language') === 'french' ? 'Exporter / restaurer' : 'Export / restore' ?>
             </a>
-        <a class="btn btn-outline-secondary" href="<?= site_url('data_maintenance') ?>#erase-customers"><?= config('language') === 'french' ? 'Effacer les fiches clients' : 'Erase customer records' ?></a>
+        <?php if (can('view', PRIV_APPOINTMENTS) && can('view', PRIV_CUSTOMERS)):
+            $fr = config('language') === 'french'; ?>
+        <button type="button" class="btn btn-outline-danger" id="erase-all-customers">
+            <i class="fas fa-trash-alt me-2" aria-hidden="true"></i><?= $fr ? 'Supprimer tous les clients' : 'Delete all customers' ?>
+        </button>
+        <dialog class="border-0 rounded-3 shadow p-4" style="max-width:min(32rem,94vw)" id="customer-erasure"
+                data-fr="<?= (int)$fr ?>" aria-labelledby="erase-title" aria-describedby="erase-impact">
+            <h4 id="erase-title"></h4>
+            <p id="erase-impact" role="status" style="white-space:pre-line"></p>
+            <label class="mb-3" hidden><input type="checkbox" id="erase-mail"> <span></span></label>
+            <div class="d-flex justify-content-end flex-wrap gap-2">
+                <button type="button" class="btn btn-light" id="erase-close" autofocus><?= lang('cancel') ?></button>
+                <button type="button" class="btn btn-danger" id="erase-confirm" disabled></button>
+            </div>
+        </dialog>
+        <?php endif; ?>
     </div>
     <?php endif; ?>
+    <div id="erasure-result" role="status" class="alert alert-info" hidden></div>
     <div class="row" id="customers">
         <div id="filter-customers" class="filter-records col col-12 mb-4">
             <?php if (
@@ -236,6 +252,6 @@
 <?php section('scripts'); ?>
 
 <script src="<?= asset_url('assets/js/http/customers_http_client.js') ?>"></script>
-<script src="<?= asset_url('assets/js/pages/customers.js') ?>"></script>
+<script src="<?= asset_url('assets/js/pages/customers.js',null,false) ?>"></script>
 
 <?php end_section('scripts'); ?>

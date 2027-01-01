@@ -51,7 +51,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         error.textContent = messages[data.reason] || messages.unavailable;
                         return;
                     }
-                    const message = data.restored ? t('Rendez-vous restauré','Restored booking')+' #'+data.restored :
+                    const message = action === 'notify' ? t('Annulation transmise au serveur','Cancellation submitted')+' #'+id :
+                        data.restored ? t('Rendez-vous restauré','Restored booking')+' #'+data.restored :
                         t('Trace effacée','History erased')+' #'+id;
                     try {sessionStorage.setItem('ea-history-result',message);} catch {}
                     location.reload();

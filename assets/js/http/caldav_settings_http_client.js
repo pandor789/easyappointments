@@ -29,9 +29,6 @@ App.Http.CaldavSettings = (function () {
     function identity(providerId, eaName, baikalName, format) {
         return post('identity', {provider_id: providerId, ea_name: eaName, baikal_name: baikalName, title_format: format});
     }
-    function cancellationPolicy(providerId, enabled) {
-        return post('cancellation_policy', {provider_id: providerId, enabled: enabled ? '1' : '0', confirm: enabled ? '1' : '0'});
-    }
     function subscription(providerId, action) {
         return post('subscription', { provider_id: providerId, action });
     }
@@ -62,5 +59,5 @@ App.Http.CaldavSettings = (function () {
         return post('save', { caldav_settings: [{ name: 'caldav_allowed_hosts', value }] });
     }
 
-    return { status, identity, cancellationPolicy, subscription, supervision, heldInventory, heldCheck, discover, testSaved, save };
+    return { status, identity, subscription, supervision, heldInventory, heldCheck, discover, testSaved, save };
 })();

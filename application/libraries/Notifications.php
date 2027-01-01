@@ -263,6 +263,19 @@ class Notifications
         Appointment_notification_outbox::enqueue($appointment, 'delete', true, $cancellation_reason);
     }
 
+    /** A single customer envelope after erasure, or an explicit action from history. */
+    public function notifyCancellation(array $booking,array $service,array $provider,array $customer): bool
+    {
+        $zone = new DateTimeZone($provider['timezone']);
+        if (new DateTimeImmutable($booking['start_datetime'],$zone) <= new DateTimeImmutable('now',$zone) ||
+            !filter_var($customer['email'] ?? '',FILTER_VALIDATE_EMAIL)) return false;
+        $color = setting('company_color');
+        $settings = ['company_name'=>setting('company_name'),'company_link'=>setting('company_link'),
+            'company_email'=>setting('company_email'),'company_color'=>$color && $color!==DEFAULT_COMPANY_COLOR ? $color : null,
+            'date_format'=>setting('date_format'),'time_format'=>setting('time_format')];
+        return $this->send_appointment_deleted_now($booking,$service,$provider,$customer,$settings,'',true);
+    }
+
     public function send_appointment_deleted_now(
         array $appointment,
         array $service,
@@ -270,6 +283,7 @@ class Notifications
         array $customer,
         array $settings,
         string $cancellation_reason = '',
+        bool $customerOnly = false,
     ): bool {
         if (!empty($appointment['is_unavailability'])) return true;
         $failed = false;
@@ -277,7 +291,7 @@ class Notifications
             $current_language = config('language');
 
             // Notify provider.
-            $send_provider = !empty($provider['email']) && filter_var(
+            $send_provider = !$customerOnly && !empty($provider['email']) && filter_var(
                 $this->CI->providers_model->get_setting($provider['id'], 'notifications'),
                 FILTER_VALIDATE_BOOLEAN,
             );
@@ -329,6 +343,8 @@ class Notifications
                     $this->log_exception($e, 'appointment-deleted to customer', $appointment['id'] ?? null);
                 }
             }
+
+            if ($customerOnly) return $send_customer && !$failed;
 
             // Notify admins.
             $admins = $this->CI->admins_model->get();

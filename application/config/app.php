@@ -11,7 +11,7 @@
 
 $config['version'] = '1.6.1'; // This must be changed manually.
 
-$config['lab_version'] = $config['version'] . '~ynh22';
+$config['lab_version'] = $config['version'] . '~ynh23';
 
 $config['url'] = Config::BASE_URL;
 

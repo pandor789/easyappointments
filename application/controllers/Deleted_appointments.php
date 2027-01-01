@@ -38,8 +38,35 @@ final class Deleted_appointments extends EA_Controller
             'origin'=>$row['origin'],'at'=>$row['cancelled_at'],'service'=>$service,'details'=>$data,
             'mail'=>$mail,'attempt'=>$attempt['created_at'] ?? $row['attempt_at'],'restored'=>$row['restored_id'],
             'revision'=>Cancellation_history::revision($row),
+            'can_notify'=>!$attempt && !$job && $service && can('edit',PRIV_APPOINTMENTS) && $this->recipient($row,$data)!==null,
             'can_restore'=>$data && $service && !$row['restored_id'] && can('add',PRIV_APPOINTMENTS) && can('edit',PRIV_APPOINTMENTS),
         ];
+    }
+
+    /** Offer one explicit customer message after a missing address or disabled notifications. */
+    private function recipient(array $row, array $data): ?array
+    {
+        if (!$data || !$row['customer_id'] || $row['restored_id'] ||
+            !in_array($row['mail'],['no_address','disabled'],true) ||
+            !filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN) ||
+            new DateTimeImmutable($data['start_datetime'],new DateTimeZone($data['timezone'])) <= new DateTimeImmutable()) return null;
+        $customer = $this->customers_model->find((int)$row['customer_id']);
+        return filter_var($customer['email']??'',FILTER_VALIDATE_EMAIL) ? $customer : null;
+    }
+
+    private function claimNotification(array $row): array
+    {
+        $key = ['appointment_id'=>$row['appointment_id'],'kind'=>'delete'];
+        $data = json_decode($row['snapshot']??'[]',true,16,JSON_THROW_ON_ERROR);
+        $customer = $this->recipient($row,$data);
+        $provider = $this->providers_model->find((int)$row['provider_id']);
+        if (!$customer || $provider['timezone']!==$data['timezone'] ||
+            $this->db->get_where('appointment_notification_outbox',$key)->row_array() ||
+            $this->db->get_where('mail_attempts',$key+['audience'=>'customer'])->row_array()) throw new DomainException('stale');
+        $data += ['id'=>$row['appointment_id'],'id_users_provider'=>$row['provider_id'],'id_users_customer'=>$row['customer_id'],
+            'is_unavailability'=>0,'meeting_link'=>null];
+        $this->db->where('appointment_id',$row['appointment_id'])->update('cancellation_history',['mail'=>'started']);
+        return [$data,$this->services_model->find((int)$data['id_services']),$provider,$customer];
     }
 
     public function index(): void
@@ -63,9 +90,10 @@ final class Deleted_appointments extends EA_Controller
         if ($this->input->method() !== 'post') { json_response(['success'=>false],405); return; }
         $action = $this->input->post('action');
         $id = (int)$this->input->post('appointment_id');
-        if (!in_array($action,['restore','purge'],true) || $id<1 ||
+        if (!in_array($action,['restore','purge','notify'],true) || $id<1 ||
             $this->input->post('confirm') !== $action.'-'.$id) { json_response(['success'=>false],400); return; }
-        if (($action==='purge' && cannot('delete',PRIV_APPOINTMENTS)) ||
+        if (($action==='notify' && cannot('edit',PRIV_APPOINTMENTS)) ||
+            ($action==='purge' && cannot('delete',PRIV_APPOINTMENTS)) ||
             ($action==='restore' && (cannot('add',PRIV_APPOINTMENTS) || cannot('edit',PRIV_APPOINTMENTS)))) {
             json_response(['success'=>false],403); return;
         }
@@ -86,10 +114,19 @@ final class Deleted_appointments extends EA_Controller
                         if (!hash_equals(Cancellation_history::revision($row),(string)$this->input->post('revision'))) {
                             throw new DomainException('stale');
                         }
-                        $restored = Cancellation_history::restore($row,(string)$this->input->post('when'),(string)$this->input->post('notes'));
+                        if ($action==='notify') $delivery = $this->claimNotification($row);
+                        else $restored = Cancellation_history::restore($row,(string)$this->input->post('when'),(string)$this->input->post('notes'));
                     }
                     if (!$this->db->trans_status() || !$this->db->trans_commit()) throw new RuntimeException('Commit failed.');
                 } catch (Throwable $e) { $this->db->trans_rollback(); throw $e; }
+                if ($action==='notify') {
+                    // A committed claim prevents a second submission even if transport is interrupted.
+                    $this->load->library('notifications');
+                    if (!$this->notifications->notifyCancellation(...$delivery)) {
+                        $this->db->where('appointment_id',$id)->update('cancellation_history',['mail'=>'uncertain']);
+                        throw new RuntimeException('Handoff not confirmed.');
+                    }
+                }
             } finally { Caldav_journal::unlock(); }
             json_response(['success'=>true,'restored'=>$restored]);
         } catch (Throwable $e) {

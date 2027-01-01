@@ -126,6 +126,28 @@ final class Data_maintenance extends EA_Controller
     }
 
     /** Separate capability from ordinary cancellation. Never infer this scope from a failed check. */
+    public function erase_customers(): void
+    {
+        $this->output->set_header('Cache-Control: no-store, private');
+        if ($this->input->method() !== 'post') { json_response(['success'=>false],405); return; }
+        if (cannot('view',PRIV_APPOINTMENTS) || cannot('view',PRIV_CUSTOMERS)) {
+            json_response(['success'=>false],403); return;
+        }
+        $action = $this->input->post('action');
+        $scope = $this->input->post('scope');
+        $raw = $this->input->post('customer_id');
+        $one = $scope==='one' && is_string($raw) && (string)(int)$raw===$raw && (int)$raw>0;
+        if ((!$one && !($scope==='all' && $raw===null)) || !in_array($action,['preview','execute'],true)) {
+            json_response(['success'=>false],400); return;
+        }
+        try {
+            $result = Agenda_cleanup::resetData($action==='execute',(string)$this->input->post('ticket'),
+                (string)$this->input->post('confirm'),$one ? (int)$raw : 0,$this->input->post('notify')==='1');
+            unset($result['phrase']);
+            json_response(['success'=>true,'result'=>$result]);
+        } catch (Throwable $e) { json_response(['success'=>false],409); }
+    }
+
     public function reset_data(): void
     {
         $this->output->set_header('Cache-Control: no-store, private');

@@ -15,6 +15,81 @@
  * This module implements the functionality of the customers page.
  */
 App.Pages.Customers = (function () {
+    async function eraseCustomers(dialog, id) {
+        if (dialog.open) return;
+        const t = (fr,en) => dialog.dataset.fr === '1' ? fr : en;
+        const all = id === null;
+        const scope = all ? {scope:'all'} : {scope:'one',customer_id:id};
+        const close = dialog.querySelector('#erase-close');
+        const submit = dialog.querySelector('#erase-confirm');
+        const status = dialog.querySelector('#erase-impact');
+        const mail = dialog.querySelector('#erase-mail');
+        const title = dialog.querySelector('#erase-title');
+        const request = async (action,extra={}) => {
+            const response = await fetch(App.Utils.Url.siteUrl('data_maintenance/erase_customers'),{
+                method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
+                headers:{'X-Requested-With':'XMLHttpRequest'},
+                body:new URLSearchParams({...scope,action,...extra,csrf_token:vars('csrf_token')}),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error('unconfirmed');
+            return data.result;
+        };
+        title.textContent = all ? t('Supprimer tous les clients ?','Delete all customers?') : t('Supprimer ce client ?','Delete this customer?');
+        submit.textContent = all ? t('Tout supprimer','Delete all') : t('Supprimer','Delete');
+        status.textContent = t('Calcul en cours…','Loading…');
+        close.disabled = false;
+        close.onclick = () => dialog.close();
+        dialog.oncancel = e => { if (close.disabled) e.preventDefault(); };
+        submit.disabled = true;
+        submit.onclick = null;
+        mail.parentElement.hidden = true;
+        const generation = Symbol();
+        dialog.generation = generation;
+        dialog.showModal();
+        let p;
+        try {
+            p = await request('preview');
+        } catch {
+            if (generation === dialog.generation) status.textContent = t('Aperçu indisponible. Actualisez la page.','Preview unavailable. Refresh the page.');
+            return;
+        }
+        if (!dialog.open || generation !== dialog.generation) return;
+        if (!p.customers) {
+            status.textContent = t('Aucun client à supprimer.','No customers to delete.');
+            return;
+        }
+        if (!all) title.textContent = t('Supprimer ','Delete ')+p.label+' (#'+id+') ?';
+        status.textContent = [
+            all ? t('Toutes les pages, même hors filtre.','All pages, including filtered results.') : '',
+            t('Clients','Customers')+' · '+p.customers+'   '+t('Rendez-vous','Appointments')+' · '+p.count+'   '+t('À venir','Upcoming')+' · '+p.future,
+            t('Lignes d’historique effacées','History entries erased')+' · '+p.history+'   '+t('Envois abandonnés','Discarded jobs')+' · '+p.pending,
+            t('Copies Baïkal vérifiées à retirer à la prochaine synchronisation','Verified Baikal copies to remove on next sync')+' · '+p.mirrors,
+            p.future>p.eligible ? t('Sans notification possible','Cannot notify')+' · '+(p.future-p.eligible) : '',
+            t('Suppression définitive des fiches et des rendez-vous chez tous les prestataires.',
+              'Permanently deletes records and appointments across all providers.'),
+        ].filter(Boolean).join('\n');
+        mail.checked = !all && p.eligible>0;
+        mail.parentElement.hidden = !p.eligible;
+        mail.nextElementSibling.textContent = t('Prévenir par e-mail pour les rendez-vous à venir','Email upcoming cancellations')+' ('+p.eligible+')';
+        submit.disabled = false;
+        submit.onclick = async () => {
+            if (submit.disabled) return;
+            close.disabled = submit.disabled = mail.disabled = true;
+            try {
+                const r = await request('execute',{ticket:p.ticket,confirm:'erase-'+(all?'all':id),notify:mail.checked?'1':'0'});
+                const summary = t('Clients supprimés','Customers deleted')+' · '+r.customers+' — '+t('Rendez-vous supprimés','Appointments deleted')+' · '+r.count+
+                    ' — '+t('E-mails transmis au serveur','Submitted emails')+' · '+r.accepted+' — '+t('Non confirmés','Unconfirmed')+' · '+r.unconfirmed;
+                try { sessionStorage.setItem('ea-erased',summary); } catch {}
+                location.reload();
+            } catch {
+                close.disabled = mail.disabled = false;
+                mail.parentElement.hidden = true;
+                status.textContent = t('Résultat non confirmé. Actualisez avant de réessayer.','Result not confirmed. Refresh before retrying.');
+            }
+        };
+    }
+
     const $customers = $('#customers');
     const $filterCustomers = $('#filter-customers');
     const $id = $('#customer-id');
@@ -167,11 +242,25 @@ App.Pages.Customers = (function () {
             App.Pages.Customers.save(customer);
         });
 
+        const dialog = document.getElementById('customer-erasure');
+        if (dialog) {
+            document.getElementById('erase-all-customers').onclick = () => eraseCustomers(dialog, null);
+            try {
+                const message = sessionStorage.getItem('ea-erased');
+                sessionStorage.removeItem('ea-erased');
+                if (message) $('#erasure-result').text(message).prop('hidden',false);
+            } catch {}
+        }
+
         /**
          * Event: Delete Customer Button "Click"
          */
         $customers.on('click', '#delete-customer', () => {
             const customerId = $id.val();
+            if (dialog) {
+                if (/^[1-9]\d*$/.test(customerId)) eraseCustomers(dialog, customerId);
+                return;
+            }
             const buttons = [
                 {
                     text: lang('cancel'),

@@ -117,10 +117,6 @@ class Caldav extends EA_Controller
             $provider['settings']['caldav_url'] = $caldav_url;
             $provider['settings']['caldav_username'] = $caldav_username;
             $provider['settings']['caldav_password'] = $caldav_password;
-            if (setting('owavi_remote_cancel_' . $provider['id']) === null) {
-                Caldav_journal::setRemoteCancellation($provider,true);
-            }
-
             $this->providers_model->save($provider);
 
             json_response([
@@ -249,6 +245,7 @@ class Caldav extends EA_Controller
                 throw $e;
             }
 
+            $cancelled = Caldav_journal::applyConfirmedRemovals($provider,$caldav_events,$start_date_time,$end_date_time);
             // Includes tombstones and events outside the ordinary sync window.
             Caldav_journal::flush($provider, null, false);
             // Refresh both sides after delivery, so deleted resources cannot be reimported from a stale REPORT.
@@ -257,7 +254,6 @@ class Caldav extends EA_Controller
             $review_count = 0;
             $legacy_recurring_ids = [];
             $ignore_remote_ids = [];
-            $remote_cancellations = [];
             $active_uids = [];
             foreach ($caldav_events as $event) {
                 if ($event['status'] !== 'CANCELLED') $active_uids[$event['id']] = true;
@@ -339,10 +335,10 @@ class Caldav extends EA_Controller
                 if ($action === Calendar_sync_policy::REVIEW) {
                     if (Caldav_journal::cancellationCandidate($provider, $local_event, $journal, $revision)) {
                         if (!isset($active_uids[$journal['uid']])) {
-                            $remote_cancellations[] = [$local_event, $journal, $revision];
+                            if (Caldav_journal::observeRemoteCancellation($provider,$local_event,$journal,$revision)) ++$cancelled;
                         } // A stale report and a new deletion must agree before the next cycle can cancel.
                     } else {
-                        // Opt-out, concurrent edits and unverifiable mappings still need a decision.
+                        // Insufficient evidence to infer which local booking was removed.
                         if (!in_array($journal['reason'] ?? '', ['remote_cancel_batch_review', 'remote_cancelled_or_missing'], true)) {
                             Caldav_journal::review($provider, $local_event, 'remote_cancelled_or_missing');
                         }
@@ -431,11 +427,6 @@ class Caldav extends EA_Controller
                 }
             }
 
-            $batch = count(array_filter($remote_cancellations,fn($item)=>$item[2]===null)) > Caldav_journal::REMOTE_CANCEL_BATCH;
-            foreach ($remote_cancellations as [$local, $state, $revision]) {
-                Caldav_journal::observeRemoteCancellation($provider,$local,$state,$revision,$batch);
-            }
-
             // The recurring projection is replaced atomically. If one import fails,
             // roll back the purge and all imports so that stale availability is retained.
             if (!$CI->db->trans_begin()) {
@@ -504,8 +495,10 @@ class Caldav extends EA_Controller
             if ($review_count > 0) {
                 json_response([
                     'success' => false,
-                    'message' => 'CalDAV Sync: ' . $review_count .
-                        ' record(s) require manual review; conflicting changes were preserved.',
+                    'message' => (config('language') === 'french' ?
+                        "Annulations enregistrées · $cancelled. Autres éléments à vérifier dans Calendrier · $review_count." :
+                        "Applied cancellations · $cancelled. Other records needing manual review in Calendar · $review_count."),
+                    'cancelled'=>$cancelled,
                     'pending' => $pending_count,
                     'conflicts' => $review_count,
                 ], 409);
@@ -526,7 +519,7 @@ class Caldav extends EA_Controller
                 log_message('error', 'Could not record CalDAV last successful cycle.');
             }
             json_response([
-                'success' => true,
+                'success' => true, 'cancelled'=>$cancelled,
             ]);
         } catch (GuzzleException $e) {
             $status_code = 0;
@@ -659,10 +652,6 @@ class Caldav extends EA_Controller
             Caldav_journal::atomicRemote(function () use ($provider) {
                 if (filter_var($provider['settings']['caldav_sync'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
                     Caldav_journal::detachProjections($provider);
-                }
-                // Remember the original source across disconnects. Never turn a user's explicit off into on.
-                if (setting('owavi_remote_cancel_' . $provider['id']) === null && Caldav_journal::remoteCancellationSince($provider)) {
-                    Caldav_journal::setRemoteCancellation($provider,true);
                 }
                 $provider['settings']['caldav_sync'] = false;
                 $provider['settings']['caldav_url'] = null;

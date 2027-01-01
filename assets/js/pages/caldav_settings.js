@@ -476,7 +476,6 @@ App.Pages.CaldavSettings = (function () {
         const connected = Boolean(current?.enabled);
         $('#calendar-ea-name, #calendar-title-format, #calendar-identity-save').prop('disabled', busy || !current);
         $('#calendar-baikal-name').prop('disabled', busy || !connected);
-        $('#remote-cancel-enabled, #remote-cancel-save').prop('disabled', busy || !connected || current?.google_enabled);
         const choice = chosenCalendar();
         $provider.prop('disabled', busy || !$provider.find('option').length);
         $('#baikal-connection-fields').prop('disabled', busy || !selected || !current || current.google_enabled);
@@ -539,7 +538,6 @@ App.Pages.CaldavSettings = (function () {
         $('#calendar-ea-name').val(current?.identity?.ea_name || 'Easy!Appointments');
         $('#calendar-baikal-name').val(current?.identity?.baikal_name || 'Baïkal');
         $('#calendar-title-format').val(current?.identity?.format || 'service');
-        $('#remote-cancel-enabled').prop('checked', Boolean(current?.remote_cancellation_enabled));
         const recent = current?.remote_cancellations || [];
         const list = document.getElementById('remote-cancellations-list');
         if (list) {
@@ -612,19 +610,6 @@ App.Pages.CaldavSettings = (function () {
             renderStatus();
             notify(t('Noms enregistrés, aucun calendrier distant modifié.', 'Names saved, no remote calendar modified.'), 'success');
         }));
-        $('#remote-cancel-save').on('click', () => {
-            const enabled = $('#remote-cancel-enabled').prop('checked');
-            if (enabled && !current?.remote_cancellation_enabled &&
-                !window.confirm(t('Appliquer les suppressions vérifiées dès la prochaine synchronisation, y compris les annulations en attente ?', 'Apply verified cancellations at the next sync, including previously pending ones?'))) {
-                $('#remote-cancel-enabled').prop('checked', Boolean(current?.remote_cancellation_enabled)); return;
-            }
-            run(async () => {
-                const data = requireSuccess(await App.Http.CaldavSettings.cancellationPolicy($provider.val(), enabled));
-                current.remote_cancellation_enabled = data.remote_cancellation_enabled;
-                renderStatus();
-                notify(t('Politique enregistrée, aucun rendez-vous modifié.', 'Policy saved, no appointment changed.'), 'success');
-            });
-        });
         $('#ea-subscription-create').on('click', () => {
             if (current?.subscription_enabled && !window.confirm(t('Régénérer ? L’ancien lien Thunderbird cessera de fonctionner.', 'Regenerate? The previous Thunderbird link will stop working.'))) return;
             run(async () => {
@@ -738,8 +723,9 @@ App.Pages.CaldavSettings = (function () {
 
         $('#baikal-sync').on('click', () => run(async () => {
             try {
-                requireSuccess(await App.Http.Caldav.syncWithCaldav($provider.val()));
-                notify(t('Synchronisation terminée.', 'Synchronization completed.'));
+                const data = requireSuccess(await App.Http.Caldav.syncWithCaldav($provider.val()));
+                notify(t('Synchronisation terminée.', 'Synchronization completed.') +
+                    (data.cancelled ? t(' Rendez-vous retirés et archivés · ', ' Removed and archived bookings · ')+data.cancelled : ''));
             } finally {
                 // Even a conflict or pending retry must refresh the visible counts.
                 try { await readStatus(false); } catch (error) { current = null; renderStatus(); }

@@ -103,12 +103,7 @@
                 <div class="card-body">
                     <h5 id="remote-cancel-heading"><?= $t('Annulations depuis Baïkal / Thunderbird', 'Cancellations from Baikal / Thunderbird') ?></h5>
                     <p class="mb-2"><?= $t('Une suppression confirmée dans Baïkal retire le rendez-vous EA dès la synchronisation. Une adresse absente ou un échec d’envoi ne bloque pas cette opération.', 'A confirmed Baikal deletion removes the EA booking during sync. Missing addresses and mail failures do not block cancellation.') ?></p>
-                    <div class="form-check">
-                        <input class="form-check-input" id="remote-cancel-enabled" type="checkbox" disabled>
-                        <label class="form-check-label" for="remote-cancel-enabled"><?= $t('Autoriser les annulations automatiques confirmées sur ce calendrier', 'Allow confirmed automatic cancellations on this calendar') ?></label>
-                    </div>
-                    <button class="btn btn-outline-primary mt-2" id="remote-cancel-save" type="button" disabled><?= $t('Appliquer la politique', 'Apply policy') ?></button>
-                    <p class="form-text mb-0"><?= $t('Activé par défaut pour les copies vérifiées. Une désactivation explicite reste respectée. Au-delà de trois disparitions simultanées, une seconde synchronisation vérifie les absences. Seuls les rendez-vous à venir avec une adresse valide et les notifications clients activées donnent lieu à un envoi.', 'On by default for verified mirrors. Explicit opt-outs are preserved. More than three missing bookings require a second sync. Mail requires a future booking, valid address and enabled customer notifications.') ?></p>
+                    <p class="form-text mb-0" id="remote-cancel-enabled"><?= $t('La suppression vérifiée est prioritaire sur les modifications locales. Retrouvez la dernière version dans l’historique. Les clients sont prévenus pour les rendez-vous à venir si les e-mails sont activés et leur adresse valide.', 'Confirmed deletions take priority over local edits. Find the last version in history. Future bookings with a valid address trigger mail if customer notifications are enabled.') ?></p>
                     <?php if (session('role_slug')===DB_SLUG_ADMIN): ?>
                     <a class="btn btn-outline-primary mt-3" href="<?= e(site_url('deleted_appointments')) ?>"><?= $t('Historique des suppressions','Deletion history') ?></a>
                     <?php endif; ?>

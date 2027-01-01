@@ -20,6 +20,7 @@ on:
       - lab/rdv-identity-v10
       - lab/rdv-reset-v11
       - lab/rdv-history-v12
+      - lab/rdv-cancel-v13
 permissions:
   contents: read
 jobs:
