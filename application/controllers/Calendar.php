@@ -298,7 +298,11 @@ class Calendar extends EA_Controller
     /** Preview and explicitly confirm a single saved EA appointment. Never accept a recipient address. */
     public function resend_confirmation(): void
     {
-        method('post');
+        if ($this->input->method() !== 'post') {
+            $this->output->set_header('Allow: POST');
+            json_response(['success'=>false,'error'=>'method'],405);
+            return;
+        }
         $this->output->set_header('Cache-Control: no-store, private');
         $input=$this->input->post(null,false);
         $id=filter_var($input['appointment_id']??null,FILTER_VALIDATE_INT);
