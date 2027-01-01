@@ -1371,6 +1371,9 @@ class Baikal_acceptance extends EA_Controller
         $this->verify(!$repeat['appointments'] && !$repeat['customers'] && !$repeat['reasons'], 'Duplicate recovery was proposed.');
         $this->sync();
         foreach ($restored as $row) {
+            $ics = $web->get('booking_confirmation/calendar/' . $row['hash']);
+            $this->verify($ics->getStatusCode() === 200 && str_contains((string) $ics->getBody(), 'BEGIN:VEVENT'),
+                'A restored booking must retain working ICS downloads via a fresh EA link.');
             $this->verify(!$row['id_caldav_calendar'] && !$row['id_google_calendar'] &&
                 !Caldav_journal::row($this->provider, (int) $row['id']), 'Restored record was routed to a calendar.');
         }

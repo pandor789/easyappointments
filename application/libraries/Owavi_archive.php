@@ -71,6 +71,17 @@ final class Owavi_archive
         return ['payload'=>$payload, 'customers'=>count($customers), 'appointments'=>count($appointments)];
     }
 
+    /** Use the same 12-character format as EA's private management and ICS routes. */
+    private function freshHash(): string
+    {
+        $alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        do {
+            $hash = '';
+            for ($n = 0; $n < 12; ++$n) $hash .= $alphabet[random_int(0, 61)];
+        } while ($this->db->where('hash', $hash)->count_all_results('appointments'));
+        return $hash;
+    }
+
     /** Check all records before inserting any. Existing records are never overwritten. */
     public function restore(string $payload, bool $execute, string $confirmation, string $token): array
     {
@@ -133,7 +144,7 @@ final class Owavi_archive
         }
         foreach ($create as [$old,$a]) {
             if (empty($map[$old]) || !$this->db->insert('appointments', [
-                'hash'=>bin2hex(random_bytes(16)), 'id_users_customer'=>$map[$old],
+                'hash'=>$this->freshHash(), 'id_users_customer'=>$map[$old],
                 'is_unavailability'=>0, 'owavi_local_restore'=>1,
             ] + $a)) throw new RuntimeException('Insert failed.');
         }

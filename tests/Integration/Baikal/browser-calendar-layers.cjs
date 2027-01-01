@@ -28,32 +28,26 @@ const assert = require('node:assert/strict');
         for (const width of [1440, 820, 390]) {
             await page.setViewportSize({width,height:width===1440?800:900});
             await page.waitForTimeout(380);
-            const dims=await page.evaluate(()=>{
-                const box=document.querySelector('.fc-timegrid-slots').closest('.fc-scroller');
-                return [document.documentElement.scrollWidth,box.scrollHeight-box.clientHeight,
-                    document.querySelectorAll('.fc-timegrid-slot-lane').length,
-                    document.getElementById('header-logo').getBoundingClientRect().right];
+            const layout = await page.evaluate(() => {
+                const grid = document.querySelector('.fc-timegrid-slots');
+                const box = grid.closest('.fc-scroller');
+                const rows = [...grid.querySelectorAll('.fc-timegrid-slot-lane')];
+                const atTen = rows.find(row => row.dataset.time === '10:00:00').getBoundingClientRect().top;
+                const first = Math.min(...[...box.querySelectorAll('.fc-timegrid-event-harness')]
+                    .map(event => event.getBoundingClientRect().top));
+                const brand = document.getElementById('header-logo').getBoundingClientRect();
+                const bounds = grid.getBoundingClientRect();
+                return {
+                    rows: rows.length, overflow: box.scrollHeight - box.clientHeight,
+                    fits: bounds.left >= 0 && bounds.right <= innerWidth + 1 && bounds.bottom <= innerHeight + 1,
+                    brandGap: innerWidth - brand.right, tenOffset: Math.abs(first - atTen),
+                };
             });
-            console.log('Hours fit',width,dims);
-            console.log('Metrics', JSON.stringify(await page.evaluate(()=>({
-                sizes:['#calendar','#layer-strip','#header','#footer','.fc-timegrid-slot-lane','.fc-timegrid-slot-label-frame','.fc-timegrid-slots','.fc-timegrid-slots tr'].map(q=>{
-                    const e=document.querySelector(q);
-                    return [q,e?.clientHeight, e?.clientWidth,e?.getBoundingClientRect().top, e && getComputedStyle(e).getPropertyValue('--hour-row')];
-                }),wide:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+2).slice(0,12).map(e=>[e.id || e.className, e.getBoundingClientRect().right])
-            }))));
-            assert.equal(dims[2],24);
-            console.log('Geometry', JSON.stringify(await page.evaluate(()=>{
-                const box=document.querySelector('.fc-timegrid-slots').closest('.fc-scroller');
-                const top=box.getBoundingClientRect().top;
-                const shape=e=>[e.className,e.getBoundingClientRect().top-top,e.getBoundingClientRect().bottom-top,e.style?.cssText?.slice(0,95)];
-                return {excess:[...box.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().bottom>top+box.clientHeight+1).slice(0,15).map(shape),
-                   dims:[box.clientHeight,box.scrollHeight,box.scrollTop],box:shape(box),
-                   row:shape(box.querySelector('.fc-timegrid-body')),evt:[...box.querySelectorAll('.fc-timegrid-event-harness')].slice(0,6).map(shape)};
-            })));
-            assert(dims[3]>width-50,'Brand out of bounds');
-            await page.evaluate(()=>window.calendarBoundsOk = (window.calendarBoundsOk ?? true) &&
-                document.querySelector('.fc-timegrid-slots').closest('.fc-scroller').scrollHeight-
-                document.querySelector('.fc-timegrid-slots').closest('.fc-scroller').clientHeight<=4);
+            console.log('Hours fit', width, layout);
+            assert.equal(layout.rows, 24);
+            assert(layout.overflow <= 4 && layout.fits, '24 hours must fit at ' + width);
+            assert(layout.brandGap >= 0 && layout.brandGap < 50, 'Brand out of bounds');
+            assert(layout.tenOffset < 3, '10:00 appointment no longer aligned to its time after resize');
         }
         await page.setViewportSize({width:1440,height:1000});
         for (const mode of ['detail','day','all']) {

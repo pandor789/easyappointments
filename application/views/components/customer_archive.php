@@ -1,7 +1,7 @@
 <?php $tr = static fn($fr,$en) => config('language') === 'french' ? $fr : $en; ?>
 <section id="customer-archive" class="card p-3 p-md-4 mb-4" aria-labelledby="archive-title">
     <h4 id="archive-title"><?= $tr('Clients et rendez-vous', 'Customers and appointments') ?></h4>
-    <p><?= $tr('L’archive chiffrée comprend les fiches et les rendez-vous EA passés et futurs. Conservez la phrase secrète séparément. La restauration nécessite le même LAB et la même URL et le même mot de passe de base de données.', 'The encrypted archive includes customers and all past and future EA appointments. Keep your passphrase separately. Restore requires the same LAB URL and database password.') ?></p>
+    <p><?= $tr('L’archive chiffrée comprend les fiches et les rendez-vous EA passés et futurs. Conservez la phrase secrète séparément. La restauration nécessite la même adresse du LAB et le même mot de passe de base de données.', 'The encrypted archive includes customers and all past and future EA appointments. Keep your passphrase separately. Restore requires the same LAB URL and database password.') ?></p>
     <fieldset id="archive-fields">
         <label for="archive-pass" class="form-label"><?= $tr('Phrase secrète de l’archive (16 caractères minimum)', 'Archive passphrase (at least 16 characters)') ?></label>
         <input id="archive-pass" type="password" class="form-control mb-2" minlength="16" maxlength="512" autocomplete="new-password">

@@ -720,7 +720,7 @@ body .modal.full-screen .modal-push {
 }
 
 /* Keep off-screen helper elements from creating horizontal document scroll. */
-body:has(#calendar-page) { overflow-x: clip; }
+html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
 #calendar-page .fc-timegrid-slot-lane { font-size: 10px; }
 @media (max-width: 740px) {
     #calendar-page #layer-strip #calendar-layers-status { font-size:.75rem; line-height:1.28; max-height: 3.9em; overflow-y:auto; }

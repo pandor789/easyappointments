@@ -60,6 +60,11 @@ const assert=require('node:assert/strict');
                 assert((await page.innerText('#endTime')).includes('Europe/London'));
                 assert((await page.innerText('#farewell')).includes('Les idées prennent forme'));
                 assert((await page.getAttribute('#manage-confirmed-appointment','href')).includes('booking/reschedule'));
+                const ics = await page.request.get(await page.getAttribute('#download-appointment-ics','href'));
+                assert(ics.ok() && ics.headers()['content-type'].includes('text/calendar'));
+                const icsText = await ics.text();
+                assert.equal((icsText.match(/BEGIN:VEVENT/g) || []).length, 1);
+                assert(!icsText.includes('Sujet conservé') && !icsText.includes('owavi-journey@example.org'));
                 assert.equal(writes.length,1);
             }
             assert.deepEqual(errors,[]);
