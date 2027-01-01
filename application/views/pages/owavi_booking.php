@@ -14,7 +14,6 @@
 <div class="shell">
 <header class="top">
   <div class="brand"><img width="40" height="40" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSI+CiA8cGF0aCBmaWxsPSIjMTM1RUVDIiBkPSJNMiAyNWEyMiAyMiAwIDAgMSA0My03QzMwIDkgMjIgMzggMiAyNVoiLz4KIDxwYXRoIGZpbGw9IiMwNTlGQjciIGQ9Ik0zIDMwYzIwIDEwIDMwLTE5IDQzLThhMjIgMjIgMCAwIDEtNDMgOFoiLz4KIDxwYXRoIGZpbGw9IiMwMjRERDMiIGQ9Ik0xMiA0MmMxNyAyIDIyLTE4IDM0LTE4YTIyIDIyIDAgMCAxLTM0IDE4WiIvPgo8L3N2Zz4K"><span>owavi</span></div>
-  
 </header>
 <main>
   <aside>
@@ -171,5 +170,5 @@ $options = [
 <script src="<?= e(asset_url('assets/js/utils/url.js')) ?>"></script>
 <script src="<?= e(asset_url('assets/js/utils/altcha.js')) ?>"></script>
 <?php endif; ?>
-<script src="<?= e(asset_url('assets/js/pages/owavi_booking.js')) ?>"></script>
+<script src="<?= e(asset_url('assets/js/pages/owavi_booking.js', null, false)) ?>"></script>
 </body></html>

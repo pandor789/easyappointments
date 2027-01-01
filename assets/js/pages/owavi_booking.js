@@ -95,10 +95,9 @@ function updateFormat(){
  const video=cfg.jitsi || service.meeting_mode==='video' ||
   (service.meeting_mode==='choice'&&document.querySelector('[name=meeting]:checked').value==='video');
  $('format').textContent=video?'Visioconférence':'Sur place';
- document.querySelector('.facts .video').style.visibility=video?'visible':'hidden';
- if(!video) document.querySelector('.facts .video').innerHTML='<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0"/><circle cx="12" cy="10" r="2.6"/>';
- if(!video) document.querySelector('.facts .video').style.visibility='visible';
- else document.querySelector('.facts .video').innerHTML='<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4z"/>';
+ const icon=document.querySelector('.facts .video');
+ if(!video) icon.innerHTML='<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0"/><circle cx="12" cy="10" r="2.6"/>';
+ else icon.innerHTML='<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4z"/>';
  return video?'video':'onsite';
 }
 async function post(url,body){
@@ -176,7 +175,12 @@ async function readAvailability(full=false,ym='',keep=false){
   }
   if(serial!==revision)return;
   selected=entries.has(desired)?desired:null;
-  if(!full && desired && selected===null)return readAvailability(true,key(desired).slice(0,7),true);
+  if(!full && desired && selected===null){
+   const check=await load(key(desired).slice(0,7),false);
+   if(serial!==revision)return;
+   const candidate=check.slots.find(slot=>slot.stamp*1000===desired);
+   if(candidate){entries.set(desired,candidate);selected=desired;}
+  }
   const empty=!entries.size;
   if(full)drawCalendar();
   else{
@@ -262,6 +266,7 @@ async function book(){
  for(const field of all('#checks input[required]'))if(!field.reportValidity())return;
  if($('altcha-payload')&&!$('altcha-payload').value)return failure('Veuillez terminer la vérification.');
  busy=true;
+ let leaving=false;
  const slot=entries.get(selected);
  const {org,topic,...customer}=collect();
  customer.timezone=zones.value;
@@ -285,14 +290,16 @@ async function book(){
   }
   if(!result.appointment_hash)throw Error('response');
   const success=cfg.confirmationUrl.replace(/\/$/,'')+'/'+encodeURIComponent(result.appointment_hash);
-  window.location.replace(success+'?owavi=1&zone='+encodeURIComponent(zones.value));
+  leaving=true;window.location.replace(success+'?owavi=1&zone='+encodeURIComponent(zones.value));
  }catch(e){
-  refreshCaptcha();
+  leaving=false;refreshCaptcha();
   failure('Réservation non confirmée. Vérifiez vos messages et les disponibilités avant de recommencer.');
  }finally{
-  busy=false;
-  for(const button of all('#confirm button'))button.disabled=false;
-  $('book').removeAttribute('aria-busy');
+  if(!leaving){
+   busy=false;
+   for(const button of all('#confirm button'))button.disabled=false;
+   $('book').removeAttribute('aria-busy');
+  }
  }
 }
 if(!services.length){notice('Aucune prestation disponible actuellement.');$('more').hidden=true;return;}

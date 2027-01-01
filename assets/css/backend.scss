@@ -690,7 +690,7 @@ body .modal.full-screen .modal-push {
     #calendar .fc-event-title, #calendar .fc-event-time { font-size: 12px; line-height: 1.15; }
     #calendar .fc-timegrid-event { border-radius: 4px; }
     #calendar[data-scale="all"], #calendar[data-scale="day"] {
-        .fc-timegrid-slots tr, .fc-timegrid-slot { height: var(--hour-row,14px) !important; line-height: 1 !important; padding-block: 0 !important; }
+        .fc-timegrid-slots tr, .fc-timegrid-slot { height: 12px !important; line-height: 1 !important; padding-block: 0 !important; }
         .fc-timegrid-slot-label-cushion { padding-block: 0; line-height: 1; }
         .fc-timegrid-slot-label-frame { line-height: 1; font-size: 11px; height: 11px; }
         .fc-timegrid-slot-label-cushion { font-size: 11px; line-height: 11px; vertical-align: top; }

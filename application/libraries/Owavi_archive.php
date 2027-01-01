@@ -66,7 +66,8 @@ final class Owavi_archive
         $json = json_encode(['version'=>1, 'created'=>gmdate('c')] + compact('customers','appointments','links'),
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $payload = $this->signature($json) . '.' . base64_encode($json);
-        if (strlen($payload) > self::MAX) throw new LengthException('Use YunoHost backup for this volume.');
+        $maxPost = ini_parse_quantity((string) ini_get('post_max_size'));
+        if (strlen($payload) > self::MAX || ($maxPost > 0 && strlen(urlencode($payload))+4096 > $maxPost)) throw new LengthException('Use YunoHost backup for this volume.');
         return ['payload'=>$payload, 'customers'=>count($customers), 'appointments'=>count($appointments)];
     }
 

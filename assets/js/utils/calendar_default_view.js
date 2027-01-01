@@ -188,23 +188,8 @@ App.Utils.CalendarDefaultView = (function () {
     function fitScale() {
         if (!scaleInput || !fullCalendar) return;
         $calendar.attr('data-scale', scaleInput.value);
-        if (scaleInput.value !== 'detail') {
-            const grid = $calendar[0].querySelector('.fc-timegrid-slots');
-            const scroller = grid?.closest('.fc-scroller');
-            const rows = grid?.querySelectorAll('tr').length;
-            if (scroller?.clientHeight && rows) {
-                const px = Math.max(12, (scroller.clientHeight - 4) / rows);
-                const row = px + 'px';
-                if ($calendar[0].style.getPropertyValue('--hour-row') !== row) {
-                    $calendar[0].style.setProperty('--hour-row', row);
-                    // Re-run time-grid measurements after the CSS change. Otherwise
-                    // event harnesses retain the previous slat geometry on resize.
-                    grid.getBoundingClientRect();
-                    fullCalendar.render();
-                    requestAnimationFrame(() => fullCalendar.updateSize());
-                }
-            }
-        }
+        // FullCalendar's own expandRows logic sizes the table and computes event
+        // geometry in one render pass. Never resize individual slats afterwards.
         fullCalendar.updateSize();
     }
 
@@ -1454,7 +1439,7 @@ App.Utils.CalendarDefaultView = (function () {
             firstDay: firstWeekdayNumber,
             ...scaleOptions[scaleInput?.value || 'all'],
             eventMinHeight: 15,
-            expandRows: false,
+            expandRows: true,
             snapDuration: '00:15:00',
             scrollTime: scaleInput?.value === 'detail' ? '07:00:00' : '00:00:00',
             eventTimeFormat: timeFormat,

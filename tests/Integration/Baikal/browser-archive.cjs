@@ -8,7 +8,7 @@ const fs=require('node:fs');
         page.setDefaultTimeout(12000);
         const base='http://127.0.0.1:8082/index.php/';
         const errors=[];
-        page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+        page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack || e.message);});
         await page.goto(base+'login');
         await page.fill('#username','administrator');
         await page.fill('#password','administrator');

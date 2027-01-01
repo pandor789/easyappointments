@@ -51,6 +51,9 @@ const assert = require('node:assert/strict');
                    row:shape(box.querySelector('.fc-timegrid-body')),evt:[...box.querySelectorAll('.fc-timegrid-event-harness')].slice(0,6).map(shape)};
             })));
             assert(dims[3]>width-50,'Brand out of bounds');
+            await page.evaluate(()=>window.calendarBoundsOk = (window.calendarBoundsOk ?? true) &&
+                document.querySelector('.fc-timegrid-slots').closest('.fc-scroller').scrollHeight-
+                document.querySelector('.fc-timegrid-slots').closest('.fc-scroller').clientHeight<=4);
         }
         await page.setViewportSize({width:1440,height:1000});
         for (const mode of ['detail','day','all']) {

@@ -252,3 +252,8 @@ footer a:hover{text-decoration:underline}
  .summary .edit{min-height:36px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.day,.hour{transition:border-color .15s,box-shadow .15s}
+#book[aria-busy=true]{background:#415875;cursor:progress}
+#days .day:disabled{color:#697e96}
+#checks details a{overflow-wrap:anywhere}

@@ -7,7 +7,7 @@ const assert=require('node:assert/strict');
             const page=await browser.newPage({viewport:{width,height},timezoneId:'Europe/Paris',hasTouch:width<1000});
             page.setDefaultTimeout(16000);
             const errors=[],writes=[];
-            page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
+            page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack || e.message);});
             page.on('response',r=>{if(r.status()>=400)console.error('HTTP',r.status(),new URL(r.url()).pathname);});
             page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/booking/register'))writes.push(r.url());});
             const fits=async()=>assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Page overflow at '+width);

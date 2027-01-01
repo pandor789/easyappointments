@@ -95,7 +95,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 t('Opération non confirmée. Vérifiez le fichier, la phrase et l’instance puis refaites un aperçu.', 'Operation not confirmed. Check file, passphrase and instance, then preview again.'));
         } finally { el('fields').disabled = false; }
     }
-    for (const id of ['pass','repeat','file']) el(id).addEventListener('input',clear);
+    ['pass','repeat','file'].forEach(id => el(id).addEventListener('input',clear));
     el('confirm').oninput = () => el('restore').disabled = !preview || el('confirm').value !== 'RESTAURER';
-    for (const name of ['export','preview','restore']) el(name).onclick = () => handle(name);
+    el('export').onclick = () => handle('export');
+    el('preview').onclick = () => handle('preview');
+    el('restore').onclick = () => handle('restore');
 });

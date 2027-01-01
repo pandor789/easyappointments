@@ -31,5 +31,5 @@
 <?php end_section('content'); ?>
 <?php section('scripts'); ?>
 <script src="<?= asset_url('assets/js/pages/data_maintenance.js') ?>"></script>
-<script src="<?= asset_url('assets/js/pages/customer_archive.js') ?>"></script>
+<script src="<?= asset_url('assets/js/pages/customer_archive.js', null, false) ?>"></script>
 <?php end_section('scripts'); ?>

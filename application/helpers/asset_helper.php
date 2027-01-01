@@ -20,17 +20,18 @@
  * @param string $uri Relative URI (just like the one used in the base_url helper).
  * @param string|null $protocol Valid URI protocol.
  *
+ * @param bool $minify Use the compiled variant for legacy assets.
  * @return string Returns the final asset URL.
  */
-function asset_url(string $uri = '', ?string $protocol = null): string
+function asset_url(string $uri = '', ?string $protocol = null, bool $minify = true): string
 {
     $debug = config('debug');
 
-    if (str_contains(basename($uri), '.js') && !str_contains(basename($uri), '.min.js') && !$debug) {
+    if ($minify && str_contains(basename($uri), '.js') && !str_contains(basename($uri), '.min.js') && !$debug) {
         $uri = str_replace('.js', '.min.js', $uri);
     }
 
-    if (str_contains(basename($uri), '.css') && !str_contains(basename($uri), '.min.css') && !$debug) {
+    if ($minify && str_contains(basename($uri), '.css') && !str_contains(basename($uri), '.min.css') && !$debug) {
         $uri = str_replace('.css', '.min.css', $uri);
     }
 

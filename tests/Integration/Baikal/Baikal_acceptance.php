@@ -19,6 +19,7 @@ class Baikal_acceptance extends EA_Controller
 
     private Client $remote;
     private ?Closure $webPost = null;
+    private ?Closure $guardedPost = null;
     private ?Closure $webGet = null;
     private DateTimeImmutable $today;
     private array $provider;
@@ -198,6 +199,10 @@ class Baikal_acceptance extends EA_Controller
         $web->get('login');
         $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
         $this->webPost = $request;
+        $this->guardedPost = static function(string $path,array $data) use($web) {
+            $csrf = $web->getConfig('cookies')->getCookieByName('csrf_cookie');
+            return $web->post($path,['form_params'=>['csrf_token'=>$csrf->getValue(), ...$data]]);
+        };
         $this->webGet = fn($path, $query = []) => $web->get($path, ['query' => $query]);
 
         $response = $web->get('integrations');
@@ -1310,6 +1315,9 @@ class Baikal_acceptance extends EA_Controller
         $this->put('maintenance-external.ics', $this->calendar('maintenance-external', $this->day(30,'11:00:00'), $this->day(30,'12:00:00')));
         $this->sync();
         $externalRevision = $this->remote->get('maintenance-external.ics')->getHeaderLine('ETag');
+        $guard = ($this->guardedPost)('customers/destroy', ['customer_id'=>$customer['id']]);
+        $this->verify($guard->getStatusCode() >= 400 && $this->customers_model->find($customer['id']) &&
+            $this->appointments_model->find($futureId), 'Individual delete must reject linked customers.');
         $export = $post('data_maintenance/archive', ['action'=>'export']);
         $this->verify($export['customers'] > 0 && $export['appointments'] >= 2 &&
             $export['appointments'] === count($this->appointments_model->get()), 'Snapshot missed a booking.');
@@ -1346,6 +1354,13 @@ class Baikal_acceptance extends EA_Controller
         $this->verify(!$preview['reasons'] && $preview['customers'] === $export['customers'] &&
             $preview['appointments'] === $export['appointments'] && !$this->customers_model->get(),
             'Restore was not ready or preview mutated state: ' . json_encode($preview));
+        $invalid = ($this->guardedPost)('data_maintenance/archive', ['action'=>'preview','payload'=>'00'.$export['payload']]);
+        $refusal = ($this->guardedPost)('data_maintenance/archive', ['action'=>'restore','payload'=>$export['payload'],
+            'fingerprint'=>$preview['fingerprint'], 'confirmation'=>'']);
+        $changed = ($this->guardedPost)('data_maintenance/archive', ['action'=>'restore','payload'=>$export['payload'],
+            'fingerprint'=>'outdated', 'confirmation'=>'RESTAURER']);
+        $this->verify($invalid->getStatusCode()===422 && $refusal->getStatusCode()===422 && $changed->getStatusCode()===422 &&
+            !$this->customers_model->get(), 'Invalid file, confirmation or outdated preview allowed a write.');
         $countJobs = $this->db->count_all('appointment_notification_outbox');
         $post('data_maintenance/archive', ['action'=>'restore','payload'=>$export['payload'],
             'fingerprint'=>$preview['fingerprint'], 'confirmation'=>'RESTAURER']);
@@ -1362,7 +1377,8 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($this->remote->get('maintenance-external.ics')->getHeaderLine('ETag') === $externalRevision,
             'Restore changed the external resource.');
         $this->db->delete('appointments', ['owavi_local_restore'=>1]);
-        foreach ($this->customers_model->get() as $c) $this->customers_model->delete((int) $c['id']);
+        foreach ($this->customers_model->get() as $c) $post('customers/destroy', ['customer_id'=>$c['id']]);
+        $this->verify(!$this->customers_model->get(), 'Individual customer removal failed after all appointments were cleared.');
         $this->passed('Customer archive: preview, restore all past/future EA appointments, no replay, no duplicate, no external write');
         $this->remove('maintenance-external.ics'); // disposable external resource only, to reset the fixture
         $this->sync();
