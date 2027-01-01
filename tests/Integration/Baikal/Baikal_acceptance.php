@@ -8,6 +8,7 @@ use GuzzleHttp\Client;
 use Sabre\VObject\Reader;
 
 require_once APPPATH . 'controllers/Caldav.php';
+require_once APPPATH . 'libraries/Caldav_held_review.php';
 
 class Baikal_acceptance extends EA_Controller
 {
@@ -17,6 +18,7 @@ class Baikal_acceptance extends EA_Controller
 
     private Client $remote;
     private ?Closure $webPost = null;
+    private ?Closure $webGet = null;
     private DateTimeImmutable $today;
     private array $provider;
 
@@ -183,9 +185,12 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($anonymous->getStatusCode() === 403, 'Anonymous administrator settings access was allowed.');
         $this->verify($web->get('outlook_settings/status', ['query' => ['provider_id' => $this->provider['id']]])->getStatusCode() === 403,
             'Anonymous Outlook settings access was allowed.');
+        $this->verify($web->get('caldav_settings/held_inventory', ['query' => ['provider_id' => $this->provider['id']]])->getStatusCode() === 403,
+            'Anonymous audit access was allowed.');
         $web->get('login');
         $request('login/validate', ['username' => 'administrator', 'password' => 'administrator']);
         $this->webPost = $request;
+        $this->webGet = fn($path, $query = []) => $web->get($path, ['query' => $query]);
 
         $response = $web->get('integrations');
         $html = (string) $response->getBody();
@@ -200,7 +205,7 @@ class Baikal_acceptance extends EA_Controller
         $response = $web->get('caldav_settings');
         $html = (string) $response->getBody();
         $this->verify($response->getStatusCode() === 200 && str_contains($html, 'baikal-provider') &&
-            str_contains($html, 'baikal-discover') && !str_contains($html, self::PASSWORD),
+            str_contains($html, 'baikal-discover') && str_contains($html, 'held-review-load') && !str_contains($html, self::PASSWORD),
             'Central integration page was not rendered safely.');
 
         $id = $this->provider['id'];
@@ -222,6 +227,8 @@ class Baikal_acceptance extends EA_Controller
         $request('caldav/connect_to_server', $credentials + ['caldav_url' => self::URL]);
         $request('caldav_settings/test_saved', ['provider_id' => $id]);
         $this->verify($web->get('caldav/sync/' . $id)->getStatusCode() === 405, 'Synchronization accepted unsafe GET.');
+        $this->verify($web->get('caldav_settings/held_check', ['query' => ['provider_id' => $id]])->getStatusCode() === 405,
+            'Remote audit accepted unsafe GET.');
         $request('caldav/sync/' . $id);
         $after = $status();
         $this->verify(($after['enabled'] ?? false) === true && !empty($after['last_success']) &&
@@ -397,7 +404,59 @@ class Baikal_acceptance extends EA_Controller
             $this->remote->get('unknown-old-delete.ics')->getHeaderLine('ETag') === $unknownTag,
             'Migration altered a historical DAV resource or lost provenance.');
         $this->checkBusy($uid, $block['start_datetime'], $block['end_datetime']);
+        // Verify the exact administrative HTTP audit against real DAV, including
+        // old sources, not-found/changed revision and failure read-only behavior.
+        $oldSource = str_repeat('a', 64);
+        $this->verify($this->db->insert('caldav_journal', [
+            'provider_id' => $pid, 'source_key' => $oldSource, 'appointment_id' => 999998,
+            'uid' => 'historical-url-not-to-contact', 'ownership' => 'legacy', 'state' => 'held',
+            'reason' => 'unverified_legacy_record_type', 'updated_at' => gmdate('Y-m-d H:i:s'),
+        ]), 'Could not seed historical source.');
+        $snapshot = fn() => [
+            $this->db->order_by('id')->get('caldav_journal')->result_array(),
+            $this->db->order_by('id')->get('appointments')->result_array(),
+            $this->events(),
+        ];
+        $before = $snapshot();
+        $get = $this->webGet;
+        $post = $this->webPost;
+        $response = $get('caldav_settings/held_inventory', ['provider_id' => $pid]);
+        $raw = (string) $response->getBody();
+        $audit = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        $this->verify($response->getStatusCode() === 200 && $audit['success'] &&
+            $audit['current'] === 2 && $audit['historical'] === 1 && $audit['total'] === 3 &&
+            !str_contains($raw, $uid) && !str_contains($raw, $etag) && !str_contains($raw, self::PASSWORD) &&
+            !str_contains($raw, 'Internal restriction') && !str_contains($raw, self::URL),
+            'Read-only inventory failed, counts incorrect, or sensitive details disclosed.');
+        $entries = array_column($audit['rows'], null, 'appointment_id');
+        $this->verify($entries[$id]['classification'] === 'detached_internal' &&
+            $entries[999999]['classification'] === 'missing_local' &&
+            !$entries[999998]['can_check'], 'Audit classified legacy entries unsafely.');
+        $result = $post('caldav_settings/held_check', ['provider_id' => $pid, 'journal_id' => $entries[$id]['id']]);
+        $this->verify($result['remote']['state'] === 'same_revision' &&
+            $result['remote']['start'] === $block['start_datetime'], 'Exact remote revision comparison failed.');
+        $rejected = false;
+        try {
+            Caldav_held_review::checkRemote($provider, $entries[999998]['id']);
+        } catch (InvalidArgumentException $e) {
+            $rejected = true;
+        }
+        $this->verify($rejected && $snapshot() === $before &&
+            $this->remote->get($href)->getHeaderLine('ETag') === $etag,
+            'Audit altered DB or remote state, or checked a historical collection.');
+        $this->move($href, $block['start_datetime'], $this->day(1, '11:15:00'));
+        $changed = $snapshot();
+        $this->verify(Caldav_held_review::checkRemote($provider, $entries[$id]['id'])['state'] === 'changed_revision' &&
+            $changed === $snapshot(), 'Remote change was not reported read-only.');
+        $offlineProvider = $provider;
+        $offlineProvider['settings']['caldav_password'] = 'incorrect-disposable-password';
+        $this->verify(Caldav_held_review::checkRemote($offlineProvider, $entries[$id]['id'])['state'] === 'unverified' &&
+            $changed === $snapshot(), 'Remote read error modified state or reported a false match.');
+        $this->passed('Held audit: authenticated redacted inventory, exact current-revision comparison, historical source refusal, changed/error checks and zero DB/DAV changes');
         $this->remove($href); // External client removes its copy in disposable fixture only.
+        $afterRemove = $snapshot();
+        $this->verify(Caldav_held_review::checkRemote($provider, $entries[$id]['id'])['state'] === 'not_found' &&
+            $snapshot() === $afterRemove, 'Missing resource check modified state or reported a false revision.');
         $this->remove('unknown-old-delete.ics');
         $this->sync();
         $this->verify($this->unavailabilities_model->find($id)['start_datetime'] === $block['start_datetime'],

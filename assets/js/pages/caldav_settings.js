@@ -29,6 +29,144 @@ App.Pages.CaldavSettings = (function () {
     let busy = false;
     let calendars = [];
 
+    let audit = null;
+    let remoteChecks = new Map();
+
+    function localLabel(value) {
+        const labels = {
+            missing: t('Absent de la base locale', 'Not in local database'),
+            other_provider: t('Autre prestataire — données masquées', 'Another provider — details hidden'),
+            internal_or_projection: t('Indisponibilité locale ou projection', 'Local restriction or projection'),
+            appointment: t('Rendez-vous client', 'Customer appointment'),
+            detached: t('Lien détaché', 'Detached mapping'),
+            same: t('Identique', 'Same'),
+            different: t('Autre lien', 'Different mapping'),
+            changed: t('Révision locale modifiée', 'Local revision changed'),
+            unknown: t('Non vérifiée', 'Unverified'),
+            not_applicable: '—',
+        };
+        return labels[value] || '—';
+    }
+
+    function kindLabel(value) {
+        return ({
+            appointment: t('Rendez-vous', 'Appointment'), internal: t('Indisponibilité interne', 'Internal restriction'),
+            projection: t('Projection externe', 'External projection'), unknown: t('Type non prouvé', 'Unverified type'),
+            owned: t('Ancien miroir détenu', 'Previously owned mirror'), legacy: t('Lien ancien', 'Legacy mapping'),
+        })[value] || t('Provenance non prouvée', 'Unverified provenance');
+    }
+
+    function reasonLabel(value) {
+        return ({
+            internal_local_only: t('Indisponibilité protégée', 'Internal restriction protected'),
+            unverified_legacy_record_type: t('Origine historique non prouvée', 'Historical origin unverified'),
+            non_appointment_export_blocked: t('Exportation non autorisée bloquée', 'Non-appointment export blocked'),
+            other: t('Autre motif — contrôle manuel', 'Other reason — manual review'),
+        })[value] || '—';
+    }
+
+    function recommendation(value) {
+        return ({
+            detached_internal: t('Conserver l’indisponibilité locale. Examiner la copie distante avant toute décision distincte.', 'Keep the local restriction. Review the remote copy before any separate decision.'),
+            internal_review: t('Conserver les deux côtés. Vérifier les changements locaux.', 'Keep both sides. Review local changes.'),
+            protect_customer: t('Protéger le rendez-vous client ; aucune régularisation automatique.', 'Protect the customer appointment; no automatic reconciliation.'),
+            missing_local: t('Conserver le journal historique. Absence locale ≠ autorisation de suppression.', 'Retain the historical journal. Local absence is not permission to delete.'),
+            provider_mismatch: t('Ne pas intervenir : prestataire différent.', 'Do not intervene: different provider.'),
+            linked_review: t('Lien encore présent ou différent : vérifier manuellement.', 'Mapping still present or different: review manually.'),
+            uncertain: t('Provenance incertaine : conserver et examiner.', 'Uncertain provenance: retain and review.'),
+        })[value] || t('Contrôle manuel', 'Manual review');
+    }
+
+    function remoteLabel(value) {
+        return ({
+            same_revision: t('Même révision connue', 'Same known revision'),
+            changed_revision: t('Révision distante modifiée — conserver', 'Remote revision changed — retain'),
+            no_baseline: t('Événement trouvé, révision initiale inconnue', 'Event found, baseline unknown'),
+            not_found: t('UID non retrouvé — ne rien supprimer', 'UID not found — do not delete'),
+            unverified: t('Lecture non concluante', 'Inconclusive read'),
+            obsolete: t('État modifié pendant la lecture — actualiser', 'State changed during check — refresh'),
+            unchecked: t('Non vérifié', 'Not checked'),
+        })[value] || '—';
+    }
+
+    function clearAudit() {
+        audit = null;
+        remoteChecks = new Map();
+        $('#held-review-rows').empty();
+        $('#held-review-results').prop('hidden', true);
+    }
+
+    function renderAudit() {
+        if (!audit) return;
+        $('#held-review-results').prop('hidden', false);
+        $('#held-review-summary').text(
+            audit.total + ' ' + t('correspondance(s) protégée(s)', 'held mapping(s)') +
+            ' · ' + audit.current + ' ' + t('source actuelle', 'current source') +
+            ' · ' + audit.historical + ' ' + t('ancienne(s) source(s) ou source déconnectée', 'historical or disconnected source(s)') +
+            ' · ' + audit.timezone
+        );
+        const $rows = $('#held-review-rows').empty();
+        if (!audit.rows.length) {
+            $('<tr>').append($('<td>', { colspan: 4, class: 'text-muted' })
+                .text(t('Aucune correspondance protégée pour ce prestataire.', 'No held mappings for this provider.'))).appendTo($rows);
+        }
+        for (const row of audit.rows) {
+            const detail = remoteChecks.get(row.id);
+            const $tr = $('<tr>');
+            const $identity = $('<td>').append(
+                $('<div>', { class: 'fw-semibold' }).text('#' + row.id + ' · ' + t('fiche', 'record') + ' #' + row.appointment_id),
+                $('<div>', { class: 'small' }).text(kindLabel(row.kind) + ' · ' + kindLabel(row.ownership)),
+                $('<div>', { class: 'small text-muted' }).text(reasonLabel(row.reason)),
+                $('<div>', { class: 'small text-muted' }).text(row.source === 'current' ? t('Source actuelle', 'Current source') : t('Ancienne source / déconnectée', 'Historical / disconnected source'))
+            );
+            const $local = $('<td>').append(
+                $('<div>').text(localLabel(row.local_type)),
+                $('<div>', { class: 'small text-muted' }).text(localLabel(row.local_link) + ' · ' + localLabel(row.local_revision))
+            );
+            if (row.local_start) $('<div>', { class: 'small' }).text(row.local_start + ' — ' + row.local_end).appendTo($local);
+            const $remote = $('<td>').append($('<div>', { class: 'small fw-semibold' }).text(remoteLabel(detail?.state || 'unchecked')));
+            if (detail?.start) $('<div>', { class: 'small' }).text(detail.start + ' — ' + detail.end).appendTo($remote);
+            if (row.can_check) {
+                $('<button>', { type: 'button', class: 'btn btn-sm btn-outline-secondary held-check mt-1' })
+                    .text(t('Vérifier en lecture seule', 'Verify read-only')).attr('data-journal-id', row.id).appendTo($remote);
+            } else {
+                $('<div>', { class: 'small text-muted' }).text(t('Lecture distante non autorisée pour cette ligne', 'Remote read not permitted for this row')).appendTo($remote);
+            }
+            $tr.append($identity, $local, $remote, $('<td>', { class: 'small' }).text(recommendation(row.classification))).appendTo($rows);
+        }
+        $('#held-review-page').text(audit.page + ' / ' + audit.pages);
+        updateControls();
+    }
+
+    async function readAudit(page = 1) {
+        audit = requireSuccess(await App.Http.CaldavSettings.heldInventory($provider.val(), page));
+        remoteChecks = new Map();
+        renderAudit();
+    }
+
+    function exportAudit() {
+        if (!audit) return;
+        // Only numeric internal identifiers and categorical evidence are exported.
+        // No date, title, notes, UID, ETag, URL, credentials or provider names.
+        const report = {
+            version: 1, provider_id: audit.provider_id, total: audit.total, current: audit.current,
+            historical: audit.historical, page: audit.page, pages: audit.pages,
+            rows: audit.rows.map(r => ({
+                id: r.id, appointment_id: r.appointment_id, kind: r.kind, ownership: r.ownership,
+                reason: r.reason, source: r.source, local_type: r.local_type, local_link: r.local_link,
+                local_revision: r.local_revision, remote_baseline: r.remote_baseline,
+                classification: r.classification, remote_check: remoteChecks.get(r.id)?.state || 'unchecked',
+            })),
+        };
+        const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(blob);
+        link.href = url;
+        link.download = 'caldav-audit-' + audit.provider_id + '-page-' + audit.page + '.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     function notify(message, type = 'success') {
         $feedback.removeClass('alert-success alert-warning alert-danger alert-info')
             .addClass('alert-' + type).text(message).prop('hidden', false);
@@ -69,6 +207,11 @@ App.Pages.CaldavSettings = (function () {
         $('#baikal-test, #baikal-sync, #baikal-disconnect').prop('disabled', busy || !connected);
         $('#baikal-refresh').prop('disabled', busy || !selected);
         $('#save-settings').prop('disabled', busy);
+        $('#held-review-load').prop('disabled', busy || !selected);
+        $('#held-review-prev').prop('disabled', busy || !audit || audit.page <= 1);
+        $('#held-review-next').prop('disabled', busy || !audit || audit.page >= audit.pages);
+        $('#held-review-export').prop('disabled', busy || !audit);
+        $('.held-check').prop('disabled', busy);
         $('#baikal-connect').prop('disabled', busy || (!$choices.prop('hidden') && (!choice || choice.writable === false)));
     }
 
@@ -124,6 +267,7 @@ App.Pages.CaldavSettings = (function () {
     }
 
     async function readStatus(resetFields = false) {
+        clearAudit();
         if (!$provider.val()) { current = null; renderStatus(); return; }
         current = requireSuccess(await App.Http.CaldavSettings.status($provider.val()));
         renderStatus();
@@ -155,6 +299,19 @@ App.Pages.CaldavSettings = (function () {
     }
 
     function initialize() {
+        $('#held-review-load').on('click', () => run(() => readAudit()));
+        $('#held-review-prev').on('click', () => run(() => readAudit(audit.page - 1)));
+        $('#held-review-next').on('click', () => run(() => readAudit(audit.page + 1)));
+        $('#held-review-export').on('click', exportAudit);
+        $('#held-review-rows').on('click', '.held-check', function () {
+            const id = Number($(this).attr('data-journal-id'));
+            run(async () => {
+                const result = requireSuccess(await App.Http.CaldavSettings.heldCheck($provider.val(), id));
+                if (result.journal_id !== id) throw new Error(t('Réponse incohérente.', 'Unexpected response.'));
+                remoteChecks.set(id, result.remote);
+                renderAudit();
+            });
+        });
         $provider.on('change', () => run(async () => {
             current = null;
             $url.val(''); $username.val(''); $password.val('');

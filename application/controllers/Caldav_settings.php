@@ -19,6 +19,7 @@
  * @package Controllers
  */
 require_once APPPATH . 'libraries/Caldav_journal.php';
+require_once APPPATH . 'libraries/Caldav_held_review.php';
 
 class Caldav_settings extends EA_Controller
 {
@@ -43,7 +44,7 @@ class Caldav_settings extends EA_Controller
         $providers = array_map(fn($provider) => [
             'id' => (int) $provider['id'],
             'name' => trim($provider['first_name'] . ' ' . $provider['last_name']),
-        ], $this->providers_model->get());
+        ], array_values(array_filter($this->providers_model->get(), fn($provider) => can_manage_provider((int) $provider['id']))));
 
         $selected = (int) request('provider_id', 0);
         if (!in_array($selected, array_column($providers, 'id'), true)) {
@@ -83,6 +84,40 @@ class Caldav_settings extends EA_Controller
             throw new InvalidArgumentException('Invalid provider.');
         }
         return $provider;
+    }
+
+    /** Local read-only inventory. Includes historical sources but never their credentials. */
+    public function held_inventory(): void
+    {
+        if ($this->input->method() !== 'get') {
+            show_error('Method not allowed', 405);
+        }
+        try {
+            $provider = $this->provider();
+            $page = (int) request('page', 1);
+            $this->output->set_header('Cache-Control: no-store');
+            json_response(['success' => true] + Caldav_held_review::inventory($provider, $page));
+        } catch (Throwable $e) {
+            json_response(['success' => false, 'message' => 'Inventory unavailable.'], 400);
+        }
+    }
+
+    /** Explicit single-row comparison: GET/PROPFIND/REPORT on the current calendar only. */
+    public function held_check(): void
+    {
+        if ($this->input->method() !== 'post') {
+            show_error('Method not allowed', 405);
+        }
+        try {
+            $provider = $this->provider();
+            check('journal_id', 'integer');
+            $id = (int) request('journal_id');
+            $this->output->set_header('Cache-Control: no-store');
+            json_response(['success' => true, 'journal_id' => $id,
+                'remote' => Caldav_held_review::checkRemote($provider, $id)]);
+        } catch (Throwable $e) {
+            json_response(['success' => false, 'message' => 'Mapping unavailable or outside the active calendar.'], 400);
+        }
     }
 
     /** Read actual connection configuration and journal counts; not an online connectivity claim. */

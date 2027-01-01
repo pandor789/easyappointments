@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - lab/calendar-core-v1
+      - lab/calendar-review-v1
 permissions:
   contents: read
 jobs:
@@ -30,6 +31,7 @@ jobs:
           php -l application/libraries/Ics_busy_source.php
           php -l application/libraries/Outlook_calendar_store.php
           php -l application/libraries/Caldav_journal.php
+          php -l application/libraries/Caldav_held_review.php
           php -l application/libraries/Caldav_sync.php
           php -l application/libraries/Availability.php
           php -l application/controllers/Outlook_settings.php

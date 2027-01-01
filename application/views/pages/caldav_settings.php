@@ -53,7 +53,7 @@
                         <div id="baikal-held-warning" class="alert alert-warning mt-3 mb-0" hidden>
                             <?= $t('Anciennes correspondances mises de côté, sans modification de Baïkal :', 'Historical mappings held without modifying Baikal:') ?>
                             <strong id="baikal-held">—</strong>.
-                            <?= $t('Un contrôle manuel est nécessaire avant tout nettoyage.', 'Manual review is required before cleanup.') ?>
+                            <?= $t('Ces éléments sont protégés et ne bloquent pas la synchronisation normale.', 'These entries are held and do not block normal synchronization.') ?>
                         </div>
                         <div class="d-flex flex-wrap gap-2 mt-3">
                             <button id="baikal-test" type="button" class="btn btn-outline-primary" disabled>
@@ -72,6 +72,43 @@
                     </div>
                 </div>
             </div>
+
+            <section class="card mb-4" aria-labelledby="held-review-heading">
+                <div class="card-body">
+                    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start">
+                        <div>
+                            <h5 id="held-review-heading" class="mb-1"><?= $t('Audit et régularisation des correspondances', 'Mapping audit and reconciliation') ?></h5>
+                            <p class="text-muted mb-2"><?= $t('Inventaire local, comparaison distante sur demande et propositions de traitement. Aucune modification ni suppression.', 'Local inventory, remote comparison on request and proposed next steps. No changes or deletions.') ?></p>
+                        </div>
+                        <button id="held-review-load" type="button" class="btn btn-outline-primary" disabled>
+                            <i class="fas fa-search me-2"></i><?= $t('Auditer les correspondances', 'Audit mappings') ?>
+                        </button>
+                    </div>
+                    <div id="held-review-results" hidden>
+                        <div id="held-review-summary" class="small fw-semibold my-3" role="status" aria-live="polite"></div>
+                        <p class="small text-muted"><?= $t('La révision Baïkal est comparée à la dernière révision connue. Une correspondance inchangée ne constitue pas une autorisation de nettoyage. Les anciennes sources ne sont jamais contactées.', 'The Baikal revision is compared with the last known revision. An unchanged mapping is not permission to clean up. Historical sources are never contacted.') ?></p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle">
+                                <thead>
+                                    <tr>
+                                        <th scope="col"><?= $t('Correspondance', 'Mapping') ?></th>
+                                        <th scope="col"><?= $t('Situation locale', 'Local evidence') ?></th>
+                                        <th scope="col"><?= $t('Vérification Baïkal', 'Baikal check') ?></th>
+                                        <th scope="col"><?= $t('Traitement recommandé', 'Proposed handling') ?></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="held-review-rows"></tbody>
+                            </table>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <button id="held-review-prev" type="button" class="btn btn-sm btn-outline-secondary"><?= $t('Précédent', 'Previous') ?></button>
+                            <span id="held-review-page" class="small"></span>
+                            <button id="held-review-next" type="button" class="btn btn-sm btn-outline-secondary"><?= $t('Suivant', 'Next') ?></button>
+                            <button id="held-review-export" type="button" class="btn btn-sm btn-outline-secondary ms-md-auto"><?= $t('Exporter le rapport sans données d’agenda', 'Export report without calendar details') ?></button>
+                        </div>
+                    </div>
+                </div>
+            </section>
 
             <form id="baikal-connection-form" method="post" class="card mb-4">
                 <div class="card-body">
