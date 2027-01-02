@@ -7,7 +7,7 @@ require $root.'/application/libraries/Appointment_letter.php';
 require $root.'/application/libraries/Ics_file.php';
 function verifyLetter(bool $pass, string $reason): void { if (!$pass) throw new RuntimeException($reason); }
 $booking = ['id'=>37,'start_datetime'=>'2027-01-19 13:15:00','end_datetime'=>'2027-01-19 13:45:00',
-    'location'=>'12, rue des Jardins, Bordeaux','id_caldav_calendar'=>'fixture-37@example.invalid','update_datetime'=>'2027-01-02 12:00:00'];
+    'status'=>'Booked','location'=>'12, rue des Jardins, Bordeaux','id_caldav_calendar'=>'fixture-37@example.invalid','update_datetime'=>'2027-01-02 12:00:00'];
 $host=['first_name'=>'Alex','last_name'=>'Martin','email'=>'alex@example.invalid','timezone'=>'UTC','phone_number'=>'+1 (000) 000-0000'];
 $guest=['first_name'=>'Camille','last_name'=>'Durand','email'=>'camille@example.invalid','address'=>'','phone_number'=>''];
 $service=['name'=>'Entretien'];

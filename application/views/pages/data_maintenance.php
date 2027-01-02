@@ -78,7 +78,7 @@ $list_url = site_url('calendar?view=list');
     </section>
     <?php endif; ?>
     <section class="card p-3 p-md-4 mb-4" id="provider-directory" aria-labelledby="directory-title">
-        <h4 id="directory-title"><?= $t('Rendez-vous par organisateur','Appointments by provider') ?></h4>
+        <h4 id="directory-title"><?= $t('Rendez-vous par organisateur','Appointments by organizer') ?></h4>
         <p><?= $t('Ouvrez une liste pour consulter ou modifier les rendez-vous. La zone « Vider l’agenda » permet de prévisualiser les annulations sans effacer les fiches clients.',
             'Open a list to view or edit bookings. Use “Clear calendar” to preview cancellations without erasing any customer records.') ?></p>
         <div class="list-group">
@@ -90,7 +90,7 @@ $list_url = site_url('calendar?view=list');
             </a>
         <?php endforeach; ?>
         <?php if (!vars('maintenance_providers')): ?>
-            <p class="mb-0"><?= $t('Aucun organisateur accessible.', 'No accessible provider.') ?></p>
+            <p class="mb-0"><?= $t('Aucun organisateur accessible.', 'No accessible organizer.') ?></p>
         <?php endif; ?>
         </div>
     </section>

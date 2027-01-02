@@ -67,7 +67,7 @@ final class Appointment_letter
         $details = [];
         $add = static function(string $label,?string $value) use (&$details): void {
             $value = trim((string)$value);
-            if ($value !== '' && !preg_match('/^(?:\+?1)?0{10}$/',preg_replace('/[\s().+-]+/','',$value))) {
+            if ($value !== '') {
                 $details[] = [$label,$value];
             }
         };
@@ -83,13 +83,18 @@ final class Appointment_letter
             if (self::safeUrl($manage)) {
                 $actions[] = [$client ? $t('Modifier ou annuler','Reschedule or cancel') : $t('Gérer le rendez-vous','Manage appointment'),$manage];
             }
+            $status = trim((string)($appointment['status']??''));
+            if ($status !== '' && !in_array(strtolower($status),['booked','confirmed','confirmé'],true)) {
+                $add($t('Statut','Status'),$status);
+            }
             $add($t('À propos du rendez-vous','About the appointment'),$service['description']??'');
             $add($t('Message','Message'),$appointment['notes']??'');
         }
         if (!$client) {
             $add($t('Organisation','Organization'),$appointment['owavi_organisation']??'');
             $add($t('E-mail','Email'),$customer['email']??'');
-            $add($t('Téléphone','Phone'),$customer['phone_number']??'');
+            $phone = trim((string)($customer['phone_number']??''));
+            if (!preg_match('/^1?0{10}$/',preg_replace('/[\s().+-]+/','',$phone))) $add($t('Téléphone','Phone'),$phone);
             if (!$cancel) {
                 $add($t('Adresse du client','Customer address'),$customer['address']??'');
                 for ($i=1;$i<=5;$i++) {
@@ -106,7 +111,7 @@ final class Appointment_letter
         $format = $video ? $t('Visioconférence','Video meeting') : ($location && !self::safeUrl($location) ? $t('En présentiel','In person') : '');
         $meta = $duration.($format ? '  ·  '.$format : '');
         $closing = $client && !$cancel ? $t('Les idées prennent forme au fil des échanges.','Ideas take shape through conversation.') : '';
-        $notice = $actions ? $t('Ces liens sont personnels. Merci de ne pas transférer ce message.','These links are private. Please do not forward this message.') : '';
+        $notice = $actions ? $t('Pour protéger vos informations, gardez ce message privé.','To protect your information, keep this message private.') : '';
         $lines = [$title,'',$hello,$intro,'',$day,$clock.' · '.$zoneLabel,$serviceTitle,$with,$meta,''];
         foreach ($actions as [$label,$url]) array_push($lines,$label,$url,'');
         foreach ($details as [$label,$value]) array_push($lines,$label,$value,'');

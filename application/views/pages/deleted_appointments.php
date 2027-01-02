@@ -33,7 +33,7 @@ $labels = [
         <a id="rdv-moves" class="btn btn-<?= $moves?'':'outline-' ?>primary" href="<?= e(site_url('deleted_appointments?tab=moves')) ?>"><?= $t('Déplacements','Rescheduled') ?></a>
     </nav>
     <?php if ($moves): ?>
-    <p><?= $t('Déplacements reçus de Baïkal, y compris via Thunderbird. Les horaires sont ceux de l’organisateur. La remise au serveur ne garantit pas la réception.', 'Moves from Baikal, including Thunderbird. Times use the provider’s zone. Submission does not guarantee delivery.') ?></p>
+    <p><?= $t('Déplacements reçus de Baïkal, y compris via Thunderbird. Les horaires sont ceux de l’organisateur. La remise au serveur ne garantit pas la réception.', 'Moves from Baikal, including Thunderbird. Times use the organizer’s zone. Submission does not guarantee delivery.') ?></p>
     <?php if (!$history['records']): ?><p class="card p-4"><?= $t('Aucun déplacement enregistré.','No moves recorded.') ?></p><?php endif; ?>
     <?php foreach ($history['records'] as $r): $id=(int)$r['appointment_id']; ?>
     <article data-move="<?= (int)$r['id'] ?>" class="card shadow-sm mb-3 p-3 text-break">

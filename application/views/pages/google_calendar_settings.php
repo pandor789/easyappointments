@@ -38,7 +38,7 @@
                                 </div>
                             </div>
 
-                            <div class="alert alert-warning"><?= config('language') === 'french' ? 'Intégration Google native : utiliser un compte de test distinct. Ne pas connecter un prestataire déjà synchronisé avec Baïkal. La validation Google réelle reste à effectuer.' : 'Native Google integration: use a separate test account. Do not connect a provider already synchronized with Baikal. Live Google validation is still required.' ?></div>
+                            <div class="alert alert-warning"><?= config('language') === 'french' ? 'Intégration Google native : utiliser un compte de test distinct. Ne connectez pas un organisateur déjà synchronisé avec Baïkal. La validation Google réelle reste à effectuer.' : 'Native Google integration: use a separate test account. Do not connect an organizer already synchronized with Baikal. Live Google validation is still required.' ?></div>
                             <div class="mb-3">
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="google-sync-feature"

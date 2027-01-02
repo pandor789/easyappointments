@@ -58,7 +58,7 @@
             <div class="card mb-4" id="google-calendar-integration">
                 <div class="card-body d-flex flex-wrap gap-3 align-items-center">
                     <div class="flex-grow-1"><h5><i class="fab fa-google me-2"></i>Google Calendar</h5>
-                    <p class="mb-0 text-muted"><?= config('language') === 'french' ? 'Intégration OAuth native. Alternative à Baïkal pour un prestataire ; pas de synchronisation simultanée.' : 'Native OAuth integration. Alternative to Baikal for a provider; not simultaneous synchronization.' ?></p></div>
+                    <p class="mb-0 text-muted"><?= config('language') === 'french' ? 'Intégration OAuth native. Alternative à Baïkal pour un organisateur. Les deux synchronisations ne peuvent pas fonctionner simultanément.' : 'Native OAuth integration. Alternative to Baikal for an organizer; not simultaneous synchronization.' ?></p></div>
                     <a class="btn btn-outline-primary" href="<?= site_url('google_calendar_settings') ?>"><?= lang('configure') ?></a>
                 </div>
             </div>

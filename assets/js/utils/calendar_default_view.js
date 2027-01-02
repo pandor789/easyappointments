@@ -116,7 +116,7 @@ App.Utils.CalendarDefaultView = (function () {
             if (provider.outlook_last_success) div.textContent += ' (' + layerSyncTime(provider.outlook_last_success, provider.timezone) + ')';
             status.appendChild(div);
         });
-        if (!providers.length) status.textContent = layerLabel('Aucun organisateur dans ce filtre.', 'No provider in this filter.');
+        if (!providers.length) status.textContent = layerLabel('Aucun organisateur dans ce filtre.', 'No organizer in this filter.');
     }
 
     function externalEvent(source, title, start, end, providerName) {

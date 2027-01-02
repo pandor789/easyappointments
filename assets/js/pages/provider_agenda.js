@@ -134,7 +134,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!provider.value) {
             el('results').removeAttribute('aria-busy');
             el('status').textContent = provider.options.length === 1 ?
-                t('Aucun organisateur accessible avec ce compte.', 'No providers available to this account.') :
+                t('Aucun organisateur accessible avec ce compte.', 'No organizers available to this account.') :
                 t('Choisissez un organisateur pour afficher ses rendez-vous.', 'Select an organizer to see bookings.');
             return;
         }
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('heading').focus({preventScroll:true});
         window.scrollTo(0,0);
         if (requested && !provider.value) {
-            announce(t('Organisateur indisponible pour ce compte.', 'Provider unavailable for this account.'));
+            announce(t('Organisateur indisponible pour ce compte.', 'Organizer unavailable for this account.'));
         }
     };
     const showGrid = () => {
@@ -239,7 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
         unknown:t('Identifiant Baïkal sans historique vérifiable.','Calendar ID without verified history.'),
         offline:t('Connexion Baïkal désactivée. Vérifiez la source d’origine.','Baikal disabled. Review the original source.'),
         archive:t('Restauration locale avec un ancien lien.','Local archive with a historic mapping.'),
-        other_source:t('Autre organisateur ou ancien calendrier. Vérifiez la source.','Another provider or previous calendar. Review source.'),
+        other_source:t('Autre organisateur ou ancien calendrier. Vérifiez la source.','Another organizer or previous calendar. Review source.'),
         unverified:t('Origine ou version non vérifiée. Audit Baïkal nécessaire.','Unverified source or revision. Review Baikal.'),
         modified:t('Modification locale non vérifiée. Contrôlez la synchronisation.','Unverified local edit. Check sync.'),
         duplicate:t('Plusieurs liens vers la même copie. Vérifiez les doublons.','Multiple links to the same copy. Check duplicates.'),

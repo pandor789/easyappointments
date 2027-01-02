@@ -23,7 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const total = plan.blocked + plan.prior;
         const protectedText = t('Fiches clients','Protected customer records')+' · '+total+'. ';
         const summaries = {
-            appointments_remaining: t('Rendez-vous restants, tous organisateurs confondus','Remaining appointments across all providers')+' · '+plan.appointments+'. '+
+            appointments_remaining: t('Rendez-vous restants, tous organisateurs confondus','Remaining appointments across all organizers')+' · '+plan.appointments+'. '+
                 t('Ouvrez les listes concernées pour consulter les rendez-vous.', 'Open the relevant lists to review the bookings.'),
             notifications_remaining: t('Notifications en attente ou à vérifier','Notifications pending or requiring review')+' · '+plan.notifications+'. '+
                 t('Pour conserver ces envois, vérifiez la file. Pour les abandonner, utilisez l’effacement complet.', 'Check synchronization and the notification queue.'),
@@ -119,7 +119,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'No EA bookings to remove. This action will not change any external calendar.'));
             return;
         }
-        show(t('Aperçu de tous les organisateurs. Aucun changement effectué.','All providers preview. No changes made.'));
+        show(t('Aperçu de tous les organisateurs. Aucun changement effectué.','All organizers preview. No changes made.'));
         get('panel').hidden=false;
         get('total').textContent=plan.count;
         get('notices').textContent=plan.notify;
