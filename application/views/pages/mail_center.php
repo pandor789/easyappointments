@@ -141,7 +141,7 @@ $results = [
 </section>
 <section class="mail-panel" id="mail-history">
 <h4><?= $t('Journal par destinataire','Recipient history') ?></h4>
-<p class="mail-hint"><?= $t('Les 100 dernières tentatives sur 30 jours, depuis cette mise à jour. « Transmis » signale une remise au transport, sans garantie de réception. En cas de doute, vérifiez le relais avant tout nouvel envoi.','Last 100 attempts within 30 days since this upgrade. Submitted means transport handoff, not inbox delivery. Check the relay before attempting to resend.') ?></p>
+<p class="mail-hint"><?= $t('Les 100 dernières tentatives sur 30 jours. « Transmis » signale une remise au transport, sans garantie de réception. En cas de doute, vérifiez le relais avant tout nouvel envoi.','Last 100 attempts within 30 days. Submitted means transport handoff, not inbox delivery. Check the relay before attempting to resend.') ?></p>
 <form class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3" method="get" action="<?= e(site_url('mail_center')) ?>#mail-history">
 <label for="mail-rdv"><?= $t('N° de RDV','Booking ID') ?></label>
 <input id="mail-rdv" type="number" class="form-control" style="max-width:9rem" name="appointment" min="1" value="<?= $m['filter']>0?(int)$m['filter']:'' ?>">

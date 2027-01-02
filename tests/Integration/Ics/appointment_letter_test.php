@@ -64,7 +64,7 @@ verifyLetter((string)$event->UID===$booking['id_caldav_calendar'] && (string)$ev
     && isset($event->ORGANIZER,$event->ATTENDEE) && str_contains((string)$event->DESCRIPTION,$room)
     && !preg_match('/PRIVATE-NOTE|000-0000|@/i',(string)$event->DESCRIPTION),'ICS');
 $params=$profile+['previous_slots'=>['customer'=>[strtotime('2027-01-19 08:00 UTC'),strtotime('2027-01-19 08:30 UTC')]]];
-[, $html,$text]=Appointment_letter::compose($booking,$host,$service,$guest,$params,'french','customer','update','Europe/Paris');
+[, $html,$text]=Appointment_letter::compose($booking,$host,$service,$guest,$params,'french','customer','update','Europe/Paris',$via.'booking/reschedule/demo');
 verifyLetter(str_contains($html,'Nouvel horaire') && str_contains($text,'09:00 – 09:30'),'Same-day move');
 $samples['customer-same-day']=$html;
 $params['previous_slots']['customer']=[strtotime('2027-01-19 13:15 UTC'),strtotime('2027-01-19 13:45 UTC')];
