@@ -89,7 +89,7 @@ final class Mail_center extends EA_Controller
         html_vars(['page_title'=>config('language')==='french'?'Visuels des Courriels de RDV':'Appointment email previews',
             'active_menu'=>PRIV_SYSTEM_SETTINGS,
             'user_display_name'=>$this->accounts->get_user_display_name(session('user_id')),
-            'samples'=>Letter_gallery::examples(config('language'),(string)setting('company_name'))]);
+            'samples'=>Letter_gallery::examples(config('language'),(string)setting('company_name'),(bool)filter_var(setting('company_link'),FILTER_VALIDATE_URL))]);
         $this->load->view('pages/letter_gallery');
     }
 

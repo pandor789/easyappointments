@@ -87,7 +87,7 @@
                 <a class="nav-link dropdown-toggle text-white fw-light py-3 px-3" href="#" data-bs-toggle="dropdown"
                    data-tippy-content="<?= lang('settings_hint') ?>">
                     <i class="fas fa-user me-2"></i>
-                    <span id="rdv-username"><?= e(vars('user_display_name')) ?></span>
+                    <span id="rdv-username"><?= e(session('username') ?: vars('user_display_name')) ?></span>
                 </a>
                 <div class="dropdown-menu dropdown-menu-end">
                     <?php if (can('view', PRIV_SYSTEM_SETTINGS)): ?>

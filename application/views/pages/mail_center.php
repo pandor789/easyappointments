@@ -69,8 +69,8 @@ $results = [
 </style>
 <div id="rdv-mail" class="container backend-page py-4">
 <div class="row"><div class="col-md-3"><?php component('settings_nav'); ?></div><div class="col-md-9">
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-<h3 class="m-0"><?= $t('Messagerie et notifications','Mail and notifications') ?></h3>
+<div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3">
+<h3 class="h5 m-0"><?= $t('Messagerie et notifications','Mail and notifications') ?></h3>
 <a href="<?= e(site_url('mail_center')) ?>" class="btn btn-outline-primary btn-sm"><?= $t('Actualiser','Refresh') ?></a>
 </div>
 <?php if (isset($results[$m['result']])): ?>
@@ -142,7 +142,7 @@ $results = [
 <section class="mail-panel" id="mail-history">
 <h4><?= $t('Journal par destinataire','Recipient history') ?></h4>
 <p class="mail-hint"><?= $t('Les 100 dernières tentatives sur 30 jours, depuis cette mise à jour. « Transmis » signale une remise au transport, sans garantie de réception. En cas de doute, vérifiez le relais avant tout nouvel envoi.','Last 100 attempts within 30 days since this upgrade. Submitted means transport handoff, not inbox delivery. Check the relay before attempting to resend.') ?></p>
-<form class="d-flex flex-wrap align-items-center gap-2 mb-3" method="get" action="<?= e(site_url('mail_center')) ?>#mail-history">
+<form class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3" method="get" action="<?= e(site_url('mail_center')) ?>#mail-history">
 <label for="mail-rdv"><?= $t('N° de RDV','Booking ID') ?></label>
 <input id="mail-rdv" type="number" class="form-control" style="max-width:9rem" name="appointment" min="1" value="<?= $m['filter']>0?(int)$m['filter']:'' ?>">
 <button class="btn btn-outline-primary" type="submit"><?= $t('Filtrer','Filter') ?></button>

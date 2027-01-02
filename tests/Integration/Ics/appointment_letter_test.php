@@ -76,3 +76,17 @@ if (getenv('LETTER_SAMPLE')==='1') {
         foreach (str_split(base64_encode($html),2400) as $part) echo "SAMPLE $name $part\n";
     }
 }
+
+require_once $root.'/application/libraries/Letter_gallery.php';
+foreach (['french','english'] as $language) {
+    $items=Letter_gallery::examples($language,'Atelier Horizon');
+    verifyLetter(count($items)===9 && count(array_unique(array_column($items,'key')))===9,'Missing gallery variants');
+    foreach ($items as $item) {
+        $key=str_replace(['-date','-time'],['-update','-same-day'],$item['key']);
+        verifyLetter(!str_contains($item['html'],'href=') && str_contains($item['html'],'<title>'.$item['subject'].'</title>'),'Inert email preview');
+        if ($language==='french' && isset($samples[$key])) {
+            verifyLetter(preg_replace('~\s+href="[^"]*"~i',' aria-disabled="true"',$samples[$key])===$item['html'],'Gallery drift '.$key);
+        }
+    }
+}
+echo "PREVIEWS_OK 18 FR/EN examples, original six HTML messages identical except disabled links\n";

@@ -22,10 +22,10 @@ $cards=[
 <main id="integrations" class="col-md-9 text-center">
 <h4 class="border-bottom py-3 mb-3"><?= lang('integrations') ?></h4>
 <?php foreach ([true,false] as $main):
-    $group=array_filter($cards,static fn($key)=>(in_array($key,['baikal','outlook','mirotalk'],true)||!empty($active[$key]))===$main,ARRAY_FILTER_USE_KEY);
+    $group=array_filter($cards,static fn($key)=>(!empty($active[$key]))===$main,ARRAY_FILTER_USE_KEY);
     if (!$group) continue;
     if (!$main): ?>
-<details id="other-integrations" class="mt-3"><summary class="py-2 fw-semibold"><?= $t('Autres intégrations','Other integrations') ?> · <?= count($group) ?></summary>
+<details id="other-integrations" class="mt-3" <?= !array_filter($active)?'open':'' ?>><summary class="py-2 fw-semibold"><?= $t('Autres intégrations','Other integrations') ?> · <?= count($group) ?></summary>
 <?php endif; ?>
 <div class="rdv-integrations">
 <?php foreach ($group as $key=>[$name,$info,$url,$icon]): ?>

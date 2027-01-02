@@ -169,7 +169,8 @@ App.Pages.Account = (function () {
             $password.val('');
             $retypePassword.val('');
 
-            $footerUserDisplayName.add('#rdv-username').text($username.val().trim() || $firstName.val());
+            $footerUserDisplayName.text($firstName.val());
+            $('#rdv-username').text($username.val().trim() || $firstName.val());
         });
     }
 

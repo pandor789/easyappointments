@@ -118,7 +118,7 @@ class Accounts
     {
         $user = $this->CI->users_model->find($user_id);
 
-        return trim((string)($user['settings']['username']??'')) ?: ($user['first_name'] ?: '#'.$user_id);
+        return trim($user['first_name']) ?: '#'.$user_id;
     }
 
     /**

@@ -278,7 +278,7 @@ class Calendar extends EA_Controller
             'page_title' => $show_list ? (config('language') === 'french' ? 'Liste des rendez-vous' : 'Appointment list') : lang('calendar'),
             'show_list' => $show_list,
             'active_menu' => PRIV_APPOINTMENTS,
-            'list_providers' => array_map(static fn($p) => ['id'=>(int)$p['id'],'label'=>trim($p['first_name'].' '.$p['last_name'])],
+            'list_providers' => array_map(static fn($p) => ['id'=>(int)$p['id'],'label'=>trim((string)($p['settings']['username']??'')) ?: $p['first_name']],
                 array_filter($this->providers_model->get(), static fn($p) => can_manage_provider((int)$p['id']))),
             'user_display_name' => $this->accounts->get_user_display_name($user_id),
             'timezone' => session('timezone'),

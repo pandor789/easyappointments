@@ -5,7 +5,7 @@ require_once __DIR__.'/Appointment_letter.php';
 /** Synthetic, side-effect-free examples. Never read a real booking or call a transport. */
 final class Letter_gallery
 {
-    public static function examples(string $language, string $company): array
+    public static function examples(string $language, string $company, bool $showSite=true): array
     {
         $fr=$language==='french';
         $t=static fn($f,$e)=>$fr?$f:$e;
@@ -22,11 +22,11 @@ final class Letter_gallery
                 if ($role==='provider' && $key==='reminder') continue;
                 $a=['start_datetime'=>'2027-01-19 13:15:00','end_datetime'=>'2027-01-19 13:45:00',
                     'location'=>'12, rue des Jardins, Bordeaux','status'=>'Booked'];
-                $profile=['company_name'=>$company,'company_link'=>'https://example.invalid'];
+                $profile=['company_name'=>$company,'company_link'=>$showSite?'https://example.invalid':''];
                 $event=$key;
                 if ($key==='date' || $key==='time') {
                     $event='update';
-                    $old=strtotime(($key==='date'?'2027-01-18':'2027-01-19').' 09:00 UTC');
+                    $old=strtotime(($key==='date'?'2027-01-18':'2027-01-19') . ($key==='date'?' 09:00 UTC':' 08:00 UTC'));
                     $profile['previous_slots']=['original'=>[$old,$old+1800]];
                     if ($key==='date') $a['meeting_link']='https://example.invalid/meeting';
                 }

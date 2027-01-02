@@ -885,10 +885,10 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
     #header-logo {font-size:.875rem;}
     @media(min-width:992px) and (max-width:1199px) {
         display:grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
-        #header-menu {grid-column:2; max-width:calc(100vw - 130px);}
+        #header-menu {grid-column:2; max-width:calc(100vw - 394px);}
         #header-menu .navbar-nav {flex-wrap:wrap; justify-content:center;}
         #header-logo {grid-column:3;}
-        #header-logo span {display:none;}
+        #header-logo span {font-size:.84rem;}
     }
     @media(max-width:991px) {
         #header-menu .dropdown-menu {margin:.2rem auto; max-width:22rem;}
@@ -942,7 +942,7 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
 #rdv-list {
     .rdv-header,.rdv-filters,.rdv-periods,.rdv-actions,.rdv-foot {justify-content:center;text-align:center;}
     .rdv-header :is(h1,h2,h3) {font-size:1.32rem; margin-bottom:0;}
-    .rdv-find {max-width:26rem;}
+    .rdv-find {max-width:26rem; margin-inline:0;}
     .rdv-row {font-size:.9rem;padding:.9rem;}
     .rdv-row strong {font-size:.96rem;}
     #rdv-danger {padding:1rem;font-size:.86rem;}

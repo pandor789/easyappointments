@@ -27,6 +27,7 @@ on:
       - lab/rdv-resend-v17
       - lab/rdv-letters-v18
       - lab/rdv-reminders-v19
+      - lab/rdv-console-v20
 permissions:
   contents: read
 jobs:
@@ -51,6 +52,12 @@ jobs:
       - name: Lint changed calendar application and acceptance code
         run: |
           php -l application/controllers/Mail_center.php
+          php -l application/libraries/Letter_gallery.php
+          php -l application/controllers/Mirotalk_settings.php
+          php -l application/controllers/Integrations.php
+          php -l application/views/pages/letter_gallery.php
+          php -l application/views/pages/mirotalk_settings.php
+          php -l application/views/pages/integrations.php
           php -l application/libraries/Agenda_cleanup.php
           php -l application/views/components/provider_agenda.php
           php -l application/libraries/Mail_attempt.php
