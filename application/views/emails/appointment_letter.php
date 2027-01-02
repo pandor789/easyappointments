@@ -16,7 +16,7 @@ $tint = $cancel ? '#fff1f3' : '#edf5ff';
  .slot {padding:18px 13px!important}
  .date {font-size:16px!important}
  .hour {font-size:21px!important;line-height:28px!important}
- .actions a {display:block!important;text-align:center!important;padding:13px 10px!important}
+ .actions a {display:block!important;width:auto!important;text-align:center!important;padding:13px 10px!important}
  .tile {width:50px!important}
  .gap {width:12px!important}
 }
@@ -58,8 +58,8 @@ $tint = $cancel ? '#fff1f3' : '#edf5ff';
 </div>
 <?php endif ?>
 <?php foreach ($actions as $i=>[$label,$url]): ?>
-<div class="actions" style="margin-top:<?= $i?12:24 ?>px">
-<a href="<?= $esc($url) ?>" style="font:bold 16px/22px Arial,Helvetica,sans-serif;color:<?= $i?'#1455c2':'#fff' ?>;background:<?= $i?'#fff':'#1557ca' ?>;border:1px solid <?= $i?'#a6c1ec':'#1557ca' ?>;border-radius:12px;display:inline-block;padding:13px 21px;text-decoration:none;mso-padding-alt:12px"><?= $esc($label) ?></a>
+<div class="actions" style="text-align:center;margin-top:<?= $i?10:22 ?>px">
+<a href="<?= $esc($url) ?>" style="font:bold 16px/22px Arial,Helvetica,sans-serif;color:<?= $i?'#1455c2':'#fff' ?>;background:<?= $i?'#fff':'#1557ca' ?>;border:1px solid <?= $i?'#a6c1ec':'#1557ca' ?>;border-radius:12px;display:inline-block;box-sizing:border-box;max-width:100%;width:340px;padding:13px 15px;text-decoration:none;mso-padding-alt:12px"><?= $esc($label) ?></a>
 </div>
 <?php endforeach ?>
 <?php if ($details): ?>

@@ -13,7 +13,7 @@
 
 <div class="shell">
 <main id="completed">
-    <aside><div class="overline">Prise de rendez-vous</div></aside>
+    <aside><div class="booking-domain">owavi.com</div><div class="overline">Prise de rendez-vous</div></aside>
     <div class="content">
         <?php if (vars('cancelled')): ?><div class="stamp">✓</div><?php endif; ?>
         <h2><?= e(vars('message_title')) ?></h2>

@@ -88,7 +88,7 @@ const assert = require('node:assert/strict');
         await page.waitForSelector('#calendar');
         assert.equal(await page.locator('#footer img[alt*="Tselegidis"],#footer a[href*="alextselegidis"]').count(),0);
         assert(!(await page.innerText('#footer')).includes('Software Development'));
-        assert((await page.innerText('#footer')).includes('1.6.1~ynh30'));
+        assert((await page.innerText('#footer')).includes('1.6.1~ynh31'));
         await page.click('#rdv-credits');
         await page.waitForSelector('#rdv-credits-page');
         const credits=await page.innerText('#rdv-credits-page');

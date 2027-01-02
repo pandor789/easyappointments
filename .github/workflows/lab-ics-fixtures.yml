@@ -28,6 +28,7 @@ on:
       - lab/rdv-letters-v18
       - lab/rdv-reminders-v19
       - lab/rdv-console-v20
+      - lab/rdv-calendar-links-v21
 permissions:
   contents: read
 jobs:
@@ -53,6 +54,10 @@ jobs:
         run: |
           php -l application/controllers/Mail_center.php
           php -l application/libraries/Letter_gallery.php
+          php -l application/libraries/Appointment_calendar.php
+          php -l application/libraries/Google_sync.php
+          php -l application/libraries/Email_messages.php
+          php -l application/views/emails/appointment_saved_email.php
           php -l application/controllers/Mirotalk_settings.php
           php -l application/controllers/Integrations.php
           php -l application/views/pages/letter_gallery.php

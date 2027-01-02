@@ -29,6 +29,8 @@ h2:focus{outline:none}
 main{display:grid;grid-template-columns:31.5% minmax(0,1fr);background:#fff;border-radius:24px;border:1px solid #dfe8f3;box-shadow:0 16px 48px -16px #274f791c,0 3px 8px #274f7905;overflow:hidden}
 aside{min-width:0;position:relative;isolation:isolate;overflow:hidden;background:var(--pale);padding:48px clamp(23px,3vw,42px) 255px}
 aside:before{content:'';position:absolute;inset:auto 0 0;height:85%;max-height:564px;z-index:-1;background:linear-gradient(to bottom,var(--pale),rgba(233,244,253,.9) 12%,rgba(233,244,253,0) 47%),var(--art) 57% bottom/cover no-repeat}
+.booking-domain{font-size:clamp(15px,1.3vw,19px);font-weight:700;line-height:1.25;color:var(--ink);letter-spacing:-.025em;margin:0 0 7px}
+@media(max-width:600px){.booking-domain{font-size:14px;margin-bottom:4px}}
 .overline{color:#0f5ad2;font-weight:700;font-size:12px;line-height:1.35;letter-spacing:.13em;text-transform:uppercase}
 
 h1{font-size:clamp(29px,3.04vw,39px);line-height:1.1;letter-spacing:-.047em;margin:19px 0 28px;text-wrap:balance;max-width:7em}

@@ -18,6 +18,8 @@
  *
  * @package Controllers
  */
+require_once APPPATH.'libraries/Appointment_calendar.php';
+
 class Booking_confirmation extends EA_Controller
 {
     /**
@@ -111,9 +113,11 @@ class Booking_confirmation extends EA_Controller
         $provider = $this->providers_model->find($appointment['id_users_provider']);
         $service = $this->services_model->find($appointment['id_services']);
         $this->load->library('ics_file');
+        $customer=$this->customers_model->find((int)$appointment['id_users_customer']);
+        $filename=Appointment_calendar::filename($appointment,$provider,$customer);
         $ics = $this->ics_file->download_stream($appointment, $service, $provider);
         $this->output->set_content_type('text/calendar', 'utf-8')
-            ->set_header('Content-Disposition: attachment; filename="rendez-vous.ics"')
+            ->set_header(Appointment_calendar::disposition($filename))
             ->set_output($method === 'head' ? '' : $ics);
     }
 

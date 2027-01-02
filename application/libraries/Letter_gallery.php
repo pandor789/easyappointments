@@ -23,6 +23,7 @@ final class Letter_gallery
                 $a=['start_datetime'=>'2027-01-19 13:15:00','end_datetime'=>'2027-01-19 13:45:00',
                     'location'=>'12, rue des Jardins, Bordeaux','status'=>'Booked'];
                 $profile=['company_name'=>$company,'company_link'=>$showSite?'https://example.invalid':''];
+                $profile['ics_url']='https://example.invalid/booking_confirmation/calendar/demo';
                 $event=$key;
                 if ($key==='date' || $key==='time') {
                     $event='update';

@@ -87,12 +87,18 @@ class Email_messages
     ): void {
         $language = config('language');
         $plain = null;
+        $attachment='invitation.ics';
+        if ($audience==='customer') {
+            $attachment=Appointment_calendar::filename($appointment,$provider,$customer);
+            $settings['ics_url']=trusted_site_url('booking_confirmation/calendar/'.$appointment['hash']);
+        }
         if (in_array($language,['french','english'],true)) {
             [$subject,$html,$plain] = Appointment_letter::compose(
                 $appointment, $provider, $service, $customer, $settings, $language, $audience,
                 $changed ? 'update' : 'create', $timezone, $appointment_link
             );
         } else {
+            $googleDraft=$audience==='customer'?Appointment_calendar::google($appointment,$provider,$service):null;
             // Preserve native templates for other installed language packs.
             $appointment_timezone = new DateTimeZone($provider['timezone']);
 
@@ -122,6 +128,8 @@ class Email_messages
                     'settings' => $settings,
                     'timezone' => $timezone,
                     'appointment_link' => $appointment_link,
+                    'calendar_download' => $audience==='customer'?$settings['ics_url']:null,
+                    'google_draft' => $audience==='customer'?$googleDraft:null,
                 ],
                 true,
             );
@@ -130,7 +138,7 @@ class Email_messages
         $php_mailer = $this->get_php_mailer($recipient_email, $subject, $html, null, $plain);
 
         if ($ics_stream !== '') {
-            $php_mailer->addStringAttachment($ics_stream, 'invitation.ics', PHPMailer::ENCODING_BASE64, 'text/calendar');
+            $php_mailer->addStringAttachment($ics_stream, $attachment, PHPMailer::ENCODING_BASE64, 'text/calendar');
         }
 
         $php_mailer->send();
@@ -139,6 +147,7 @@ class Email_messages
     /** Reuse the current management link, without another calendar request or new RSVP. */
     public function send_reminder(array $a,array $provider,array $service,array $customer,array $settings,string $link): void
     {
+        $settings['ics_url']=trusted_site_url('booking_confirmation/calendar/'.$a['hash']);
         [$subject,$html,$plain]=Appointment_letter::compose($a,$provider,$service,$customer,$settings,
             $customer['language']??'french','customer','reminder',$customer['timezone']??null,$link);
         $mailer=$this->get_php_mailer($customer['email'],$subject,$html,null,$plain);

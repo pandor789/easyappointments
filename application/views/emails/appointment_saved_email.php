@@ -605,6 +605,10 @@ $customer_address = trim((string) ($customer['address'] ?? ''));
                                         <br>
                                         <br>
 
+                                        <?php if (!empty($calendar_download)): ?>
+                                        <p><a href="<?= e($calendar_download) ?>">Ajouter à mon agenda (.ics)</a></p>
+                                        <p><a href="<?= e($google_draft) ?>"><?= lang('add_to_google_calendar') ?></a></p>
+                                        <?php endif; ?>
                                         <?php
 // Private services are not shown on the public booking page, so the
 // customer reschedule/cancel link would error. Suppress it for them; the

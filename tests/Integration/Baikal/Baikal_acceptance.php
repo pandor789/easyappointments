@@ -1075,6 +1075,24 @@ class Baikal_acceptance extends EA_Controller
             empty($providerBody['Attachments']), 'Provider email missing management link or contains duplicate calendar attachment.');
         $body = json_decode((string) $mail->get('api/v1/message/' . $customerMessage['ID'])->getBody(), true, 512, JSON_THROW_ON_ERROR);
         $this->verify(!empty($body['Attachments']), 'Customer calendar invitation missing.');
+        require_once APPPATH.'libraries/Appointment_calendar.php';
+        $icsLink=trusted_site_url('booking_confirmation/calendar/'.$appointment['hash']);
+        $draft=Appointment_calendar::google($appointment,$this->provider,$service);
+        $expected=Appointment_calendar::filename($appointment,$this->provider,$this->customers_model->find($appointment['id_users_customer']));
+        $attachment=array_change_key_case($body['Attachments'][0],CASE_LOWER);
+        $this->verify(count($body['Attachments'])===1 && ($attachment['filename']??'')===$expected,
+            'Mailpit customer ICS filename mismatch. Keys: '.implode(',',array_keys($attachment)));
+        foreach ([$body['Text'],html_entity_decode($body['HTML'],ENT_QUOTES|ENT_HTML5,'UTF-8')] as $part) {
+            $this->verify(str_contains($part,$icsLink) && str_contains($part,$draft) &&
+                !str_contains($draft,$appointment['hash']) && !str_contains($draft,'add='),'Missing or unsafe calendar links.');
+        }
+        $fromMail=$anonymousFeed->get($icsLink);
+        $this->verify($fromMail->getStatusCode()===200 &&
+            'Content-Disposition: '.$fromMail->getHeaderLine('Content-Disposition')===Appointment_calendar::disposition($expected)
+            && !str_contains($providerBody['HTML'],$icsLink) && !str_contains($providerBody['HTML'],'calendar.google.com/calendar/render'),
+            'Individual calendar download vs. email attachment mismatch.');
+        $this->passed('Customer Mailpit attachment and anonymous download names match, safe Google draft in both alternatives, provider unchanged');
+
         $this->verify(str_contains(($body['HTML'] ?? '') . ($body['Text'] ?? ''), 'booking/reschedule/' . $appointment['hash']),
             'Customer management link missing from delivered email.');
         foreach ([[$body,'booking'],[$providerBody,'calendar']] as [$messageBody,$route]) {
@@ -1131,6 +1149,10 @@ class Baikal_acceptance extends EA_Controller
         $this->verify($confirmation->getStatusCode() === 200 && str_contains((string) $confirmation->getBody(), 'download-appointment-ics') &&
             !str_contains((string) $confirmation->getBody(), 'Powered by'), 'Confirmation page missing ICS or retains branding.');
         $download = $web->get('booking_confirmation/calendar/' . $appointment['hash']);
+        $afterMove=Appointment_calendar::filename($updated,$this->provider,$this->customers_model->find($updated['id_users_customer']));
+        $this->verify($afterMove!==$expected &&
+            'Content-Disposition: '.$download->getHeaderLine('Content-Disposition')===Appointment_calendar::disposition($afterMove),
+            'Stale ICS filename after move.');
         $downloadBody = (string) $download->getBody();
         $this->verify($download->getStatusCode() === 200 && str_contains($download->getHeaderLine('Content-Type'), 'text/calendar') &&
             str_contains($downloadBody, 'BEGIN:VEVENT') && !str_contains($downloadBody, 'ATTENDEE') &&

@@ -14,7 +14,7 @@
 <div class="shell">
 <?php $details=vars('confirmation_details'); $start=vars('owavi_start'); $end=vars('owavi_end'); ?>
 <main id="completed">
-    <aside><div class="overline">Prise de rendez-vous</div><h1><?= e($details['service']) ?></h1></aside>
+    <aside><div class="booking-domain">owavi.com</div><div class="overline">Prise de rendez-vous</div><h1><?= e($details['service']) ?></h1></aside>
     <div class="content">
         <div class="stamp">✓</div>
         <h2>Votre rendez-vous est confirmé</h2>

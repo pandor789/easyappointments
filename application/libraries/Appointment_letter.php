@@ -1,5 +1,7 @@
 <?php defined('BASEPATH') or exit('No direct script access allowed');
 
+require_once __DIR__.'/Appointment_calendar.php';
+
 /** Build the subject and both alternatives from the same recipient-local appointment. */
 final class Appointment_letter
 {
@@ -96,8 +98,12 @@ final class Appointment_letter
                 if (self::safeUrl($location)) $actions[] = [$t('Voir le lieu','View location'),$location];
                 else $add($t('Lieu','Location'),$location);
             }
+            if ($client && self::safeUrl($settings['ics_url']??'')) {
+                $actions[]=[$t('Ajouter à mon agenda (.ics)','Add to my calendar (.ics)'),$settings['ics_url']];
+                $actions[]=[$t('Ajouter à Google Agenda','Add to Google Calendar'),Appointment_calendar::google($appointment,$provider,$service)];
+            }
             if (self::safeUrl($manage)) {
-                $actions[] = [$client ? $t('Modifier ou annuler','Reschedule or cancel') : $t('Gérer le rendez-vous','Manage appointment'),$manage];
+                $actions[] = [$client ? $t('Modifier ou annuler ce rendez-vous','Reschedule or cancel this appointment') : $t('Gérer le rendez-vous','Manage appointment'),$manage];
             }
             $status = trim((string)($appointment['status']??''));
             if ($status !== '' && !in_array(strtolower($status),['booked','confirmed','confirmé'],true)) {
