@@ -82,7 +82,6 @@ class Booking_settings extends EA_Controller
             'page_title' => lang('settings'),
             'active_menu' => PRIV_SYSTEM_SETTINGS,
             'user_display_name' => $this->accounts->get_user_display_name($user_id),
-            'mirotalk_services' => array_map(fn($service) => ['id' => (int) $service['id'], 'name' => $service['name']], $this->services_model->get()),
         ]);
 
         $this->load->view('pages/booking_settings');

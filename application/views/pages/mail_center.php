@@ -53,15 +53,15 @@ $results = [
 ?>
 <style>
 #rdv-mail{color:#193552;overflow-wrap:anywhere;max-width:1260px}
-#rdv-mail .mail-panel{border:1px solid #dce5ef;border-radius:16px;padding:clamp(16px,2.4vw,27px);background:white;margin-bottom:18px}
+#rdv-mail .mail-panel{border:1px solid #dce5ef;border-radius:16px;padding:clamp(12px,1.6vw,19px);background:white;margin-bottom:18px}
 #rdv-mail .mail-numbers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:18px}
 #rdv-mail .mail-numbers div{padding:14px;border-radius:13px;background:#eef5ff;color:#1b5388}
-#rdv-mail .mail-numbers strong{display:block;font-size:1.55rem}
+#rdv-mail .mail-numbers strong{display:block;font-size:1.24rem}
 #rdv-mail .mail-numbers .flag{background:#fff1df;color:#874807}
 #rdv-mail h4{font-size:1.1rem;font-weight:650;margin-bottom:14px}
 #rdv-mail .mail-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 #rdv-mail .mail-meta b{display:block}
-#rdv-mail .mail-hint{font-size:.92rem;color:#455e77}
+#rdv-mail .mail-hint{font-size:.855rem;color:#455e77}
 #rdv-mail table{font-size:.9rem;white-space:nowrap;overflow-wrap:normal}
 #rdv-mail .mail-state{font-weight:600;color:#087056}
 #rdv-mail .mail-review{font-weight:600;color:#8f4b00}
@@ -148,6 +148,23 @@ $results = [
 <button class="btn btn-outline-primary" type="submit"><?= $t('Filtrer','Filter') ?></button>
 <a href="<?= e(site_url('mail_center')) ?>#mail-history"><?= $t('Tout voir','Show all') ?></a>
 </form>
+<?php if ($m['cleared']!==null): ?>
+<div class="alert alert-success py-2" role="status" id="journal-result"><?= $t('Lignes supprimées','Removed entries') ?> · <?= (int)$m['cleared'] ?></div>
+<?php endif; ?>
+<?php if ($m['attempts']): ?>
+<details class="mb-3 text-center" id="journal-clear">
+<summary class="btn btn-outline-danger btn-sm"><i class="fas fa-trash-alt me-1"></i><?= $m['filter']?$t('Vider le journal de ce rendez-vous','Clear this appointment’s log'):$t('Vider le journal','Clear log') ?></summary>
+<form method="post" class="border rounded-3 p-3 mt-2" action="<?= e(site_url('mail_center/clear_history')) ?>">
+<input type="hidden" name="csrf_token" value="<?= e(vars('csrf_token')) ?>">
+<input type="hidden" name="last" value="<?= (int)$m['attempts'][0]['id'] ?>">
+<input type="hidden" name="appointment" value="<?= (int)$m['filter'] ?>">
+<input type="hidden" name="token" value="<?= e($m['purgeToken']) ?>">
+<p class="small"><?= $m['filter'] ? $t('Uniquement le rendez-vous','Appointment only').' n° '.(int)$m['filter'] : $t('Tous les rendez-vous et tests, y compris au-delà des 100 dernières lignes.','All appointments and tests, including entries beyond the latest 100.') ?>
+<?= $t('Les statuts correspondants disparaîtront aussi de la liste des rendez-vous. La file, les historiques de déplacement et d’annulation, les envois en cours et les tests et renvois de moins d’une minute sont conservés.','This also removes the associated delivery statuses from the appointment list. The queue, move and cancellation history, active sends, tests and resends under one minute old are kept.') ?></p>
+<button type="submit" class="btn btn-danger btn-sm" name="confirm" value="clear"><?= $t('Confirmer l’effacement définitif','Permanently clear entries') ?></button>
+</form>
+</details>
+<?php endif; ?>
 <?php if (!$m['attempts']): ?>
 <p class="mb-0"><?= $t('Aucune tentative enregistrée pour cette sélection.','No attempts recorded for this selection.') ?></p>
 <?php else: ?>

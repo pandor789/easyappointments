@@ -438,7 +438,7 @@ App.Pages.Admins = (function () {
      * @return {String} The html code that represents the record on the filter results list.
      */
     function getFilterHtml(admin) {
-        const name = admin.first_name + ' ' + admin.last_name;
+        const name = admin.settings?.username || admin.first_name || '#' + admin.id;
 
         let info = admin.email;
 

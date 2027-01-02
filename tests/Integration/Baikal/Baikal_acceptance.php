@@ -2159,6 +2159,60 @@ class Baikal_acceptance extends EA_Controller
         $this->verify(count($inbox())===$beforeStale && !$job($partialId)['reminder_at'] && !$job($manualId)['reminder_at'],
             'Changed recipient or expired reminder was sent.');
         $this->passed('Local update with comparison, reminder replan, changed address and late wake-up ignored');
+        // Exercise the new administration surface without changing real calendars or sending mail.
+        $this->cache->delete('rate_limit_key_127.0.0.1');
+        $this->cache->delete('rate_limit_tmp_127.0.0.1');
+        $preConsole=$snapshot();
+        $messagesBefore=count($inbox());
+        $gallery=($this->webGet)('mail_center/visuals');
+        $body=(string)$gallery->getBody();
+        $this->verify($gallery->getStatusCode()===200 && substr_count($body,'data-letter="')===9 &&
+            str_contains($body,'provider-date') && str_contains($body,'customer-reminder') &&
+            !str_contains($body,'provider-reminder') && !str_contains($body,'partial-resend@example.org'),
+            'Unexpected gallery: '.substr(trim(strip_tags($body)),0,230));
+        $this->verify(($this->webGet)('integrations')->getStatusCode()===200 &&
+            ($this->webGet)('mirotalk_settings')->getStatusCode()===200 &&
+            ($this->webGet)('mirotalk_settings/save')->getStatusCode()===405,'Integration routes failed.');
+        $cfg=['complete'=>'1','base'=>'https://video.example.invalid','enabled'=>'1'];
+        $restoreCfg=['complete'=>'1','base'=>setting('owavi_mirotalk_base'),'enabled'=>setting('owavi_mirotalk_enabled')];
+        foreach ($this->db->get('services')->result_array() as $item) {
+            $sid=$item['id'];
+            $cfg['modes'][$sid]='choice';
+            $restoreCfg['modes'][$sid]=setting('owavi_mirotalk_service_'.$sid,'onsite');
+        }
+        ($this->guardedPost)('mirotalk_settings/save',array_replace($cfg,['base'=>'http://example.invalid']));
+        $this->verify(setting('owavi_mirotalk_enabled')===$restoreCfg['enabled'] && setting('owavi_mirotalk_base')===$restoreCfg['base'],'Invalid URL changed MiroTalk settings.');
+        $saved=($this->guardedPost)('mirotalk_settings/save',$cfg);
+        $this->verify($saved->getStatusCode()===303 && setting('owavi_mirotalk_enabled')==='1' &&
+            setting('owavi_mirotalk_service_'.$sid)==='choice','MiroTalk per-service save failed.');
+        ($this->guardedPost)('mirotalk_settings/save',$restoreCfg);
+        $this->passed('Nine email previews, MiroTalk HTTP validation and persistent per-service configuration');
+        $logUrl='mail_center/clear_history';
+        $this->verify(($this->webGet)($logUrl)->getStatusCode()===405 &&
+            ($this->guardedPost)($logUrl,[])->getStatusCode()===400,'Unsafe log clearing request.');
+        $claim=function($id) {
+            $page=(string)($this->webGet)('mail_center',['appointment'=>$id])->getBody();
+            preg_match('/name="last" value="([0-9]+)"/',$page,$last);
+            preg_match('/name="token" value="([a-f0-9]{64})"/',$page,$token);
+            return ['last'=>$last[1]??0,'token'=>$token[1]??'','appointment'=>$id,'confirm'=>'clear'];
+        };
+        $plan=$claim($partialId);
+        $this->verify(($this->guardedPost)($logUrl,array_replace($plan,['appointment'=>0]))->getStatusCode()===400,'Journal scope tampering.');
+        $started=Mail_attempt::begin($partialId,'update','customer',null);
+        $otherCount=$this->db->where('appointment_id',$manualId)->count_all_results('mail_attempts');
+        $this->verify(($this->guardedPost)($logUrl,$plan)->getStatusCode()===303 &&
+            !$this->db->where(['appointment_id'=>$partialId,'kind'=>'reminder'])->count_all_results('mail_attempts') &&
+            $this->db->where('appointment_id',$manualId)->count_all_results('mail_attempts')===$otherCount && $otherCount>0,
+            'Filtered purge scope failed.');
+        $all=$claim(0);
+        Mail_attempt::skipped($partialId,'update','customer',null,'disabled');
+        $later=(int)$this->db->insert_id();
+        $this->verify(($this->guardedPost)($logUrl,$all)->getStatusCode()===303 &&
+            $this->db->where_in('id',[$started,$later])->count_all_results('mail_attempts')===2 &&
+            !$this->db->where('appointment_id',$manualId)->where('kind','update')->count_all_results('mail_attempts') &&
+            $this->db->where('appointment_id',$partialId)->where('kind','resend')->count_all_results('mail_attempts')>0 &&
+            $snapshot()===$preConsole && count($inbox())===$messagesBefore,'Clearing mail journal changed jobs, new entries, throttle or appointments.');
+        $this->passed('Journal purge: POST, scoped confirmation, preserved started attempts, later messages, resend throttle and outbox');
         // Isolate the subsequent offline recovery exercise from these disposable local fixtures.
         $ids=[$manualId,$bothId,$partialId];
         $clients=array_column($this->db->where_in('id',$ids)->get('appointments')->result_array(),'id_users_customer');

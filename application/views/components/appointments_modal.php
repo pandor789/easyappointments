@@ -134,6 +134,10 @@
                                         <?= lang('meeting_link') ?>
                                     </label>
                                     <input id="appointment-meeting-link" class="form-control" placeholder="https://">
+                                    <label id="miro-request" class="small mt-1" hidden>
+                                        <input type="checkbox" class="form-check-input me-1" id="miro-generate">
+                                        <?= config('language')==='french'?'Créer un lien MiroTalk à l’enregistrement':'Create a MiroTalk link on save' ?>
+                                    </label>
                                 </div>
 
                                 <div class="mb-3">

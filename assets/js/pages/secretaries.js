@@ -481,7 +481,7 @@ App.Pages.Secretaries = (function () {
      * @return {String} The html code that represents the record on the filter results list.
      */
     function getFilterHtml(secretary) {
-        const name = secretary.first_name + ' ' + secretary.last_name;
+        const name = secretary.settings?.username || secretary.first_name || '#' + secretary.id;
 
         let info = secretary.email;
 
@@ -555,7 +555,7 @@ App.Pages.Secretaries = (function () {
                             }),
                             $('<label/>', {
                                 'class': 'form-check-label',
-                                'text': provider.first_name + ' ' + provider.last_name,
+                                'text': provider.settings?.username || provider.first_name + ' · #' + provider.id,
                                 'for': checkboxId,
                             }),
                         ],

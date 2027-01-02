@@ -48,7 +48,7 @@ class Integrations extends EA_Controller
     {
         method('get');
 
-        session(['dest_url' => site_url('about')]);
+        session(['dest_url' => site_url('integrations')]);
 
         $user_id = session('user_id');
 
@@ -64,7 +64,21 @@ class Integrations extends EA_Controller
 
         $role_slug = session('role_slug');
 
+        // Report only configuration flags, never tokens, identities or endpoint details.
+        $configured=[
+            'baikal'=>(bool)$this->db->where('caldav_sync',1)->count_all_results('user_settings'),
+            'outlook'=>$this->db->table_exists('outlook_sources') && $this->db->count_all('outlook_sources')>0,
+            'mirotalk'=>setting('owavi_mirotalk_enabled','0')==='1',
+            'google-calendar'=>(bool)$this->db->where('google_sync',1)->count_all_results('user_settings'),
+            'jitsi'=>setting('jitsi_enabled','0')==='1',
+            'webhooks'=>$this->db->table_exists('webhooks') && $this->db->count_all('webhooks')>0,
+            'google_analytics'=>!empty(setting('google_analytics_code')),
+            'matomo_analytics'=>!empty(setting('matomo_analytics_url')) && !empty(setting('matomo_analytics_site_id')),
+            'api'=>!empty(setting('api_token')), 'ldap'=>setting('ldap_is_active','0')==='1',
+            'altcha'=>setting('altcha_enabled','0')==='1',
+        ];
         html_vars([
+            'connected'=>$configured,
             'page_title' => lang('integrations'),
             'active_menu' => PRIV_SYSTEM_SETTINGS,
             'user_display_name' => $this->accounts->get_user_display_name($user_id),

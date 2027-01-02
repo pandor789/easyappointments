@@ -291,6 +291,36 @@ const assert = require('node:assert/strict');
             assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
         }
         console.log('PASS: Admin mail centre at desktop, phone and tablet widths');
+        assert.equal(await page.textContent('#rdv-username'),'administrator');
+        assert.equal(await page.locator('#header a[href$="/credits"]').count(),0);
+        await page.click('#rdv-visuals-nav');
+        await page.waitForSelector('#rdv-gallery');
+        assert.equal(await page.locator('[data-letter]').count(),9);
+        for (const width of [1440,820,390,320]) {
+            await page.setViewportSize({width,height:900});
+            await page.click('[data-letter=provider-date]');
+            await page.waitForFunction(()=>document.querySelector('#letter-frame').contentDocument?.querySelector('del') &&
+                document.querySelector('#letter-frame').contentDocument.body.textContent.includes('camille@example.invalid'));
+            assert.equal(await page.frameLocator('#letter-frame').locator('a[href]').count(),0);
+            await page.click('#letter-plain');
+            assert((await page.innerText('#letter-text')).includes('camille@example.invalid'));
+            await page.click('#letter-plain');
+            await page.click('[data-letter=customer-reminder]');
+            await page.waitForFunction(()=>document.querySelector('#letter-frame').contentDocument?.body?.textContent.includes('Camille') &&
+                !document.querySelector('#letter-frame').contentDocument.querySelector('del'));
+            await page.click('#letter-phone');
+            assert(await page.evaluate(()=>document.querySelector('#letter-frame').clientWidth<=390 && document.documentElement.scrollWidth <= innerWidth+1),'Gallery layout '+width);
+            await page.click('#letter-phone');
+        }
+        await page.goto(base+'integrations');
+        await page.waitForSelector('#mirotalk-integration');
+        assert(!(await page.locator('#other-integrations').evaluate(x=>x.open)));
+        await page.click('#other-integrations summary');
+        assert(await page.isVisible('#jitsi-integration'));
+        await page.click('#mirotalk-integration a');
+        await page.waitForSelector('#miro-form select');
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+        console.log('PASS: Nine live templates, organizer, inert links, mobile and plain text, integrations and MiroTalk');
         assert.deepEqual(errors,[]);
         console.log('PASS: Chrome agenda, history, paging, details, editor, preview scoped beyond filters and one confirmation for two batches');
     } finally {await browser.close();}

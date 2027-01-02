@@ -169,7 +169,7 @@ App.Pages.Account = (function () {
             $password.val('');
             $retypePassword.val('');
 
-            $footerUserDisplayName.text('Hello, ' + $firstName.val() + ' ' + $lastName.val() + '!');
+            $footerUserDisplayName.add('#rdv-username').text($username.val().trim() || $firstName.val());
         });
     }
 

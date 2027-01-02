@@ -225,6 +225,15 @@ App.Components.AppointmentsModal = (function () {
     }
 
     function addEventListeners() {
+        const refreshMeeting = () => {
+            const mode = vars('miro_modes')?.[$selectService.val()];
+            const visible = ['choice','video'].includes(mode) && !$appointmentMeetingLink.val();
+            $('#miro-request').prop('hidden', !visible);
+            $('#miro-generate').prop('disabled',mode==='video').prop('checked',visible && mode==='video');
+        };
+        $appointmentsModal.on('show.bs.modal',refreshMeeting);
+        $selectService.on('change',refreshMeeting);
+        $appointmentMeetingLink.on('input',refreshMeeting);
         setupConfirmation();
         const $delete = $('#delete-appointment-in-modal');
         $appointmentsModal.on('show.bs.modal', () => {
@@ -271,6 +280,7 @@ App.Components.AppointmentsModal = (function () {
                 end_datetime: endDatetime,
                 location: $appointmentLocation.val(),
                 meeting_link: $appointmentMeetingLink.val(),
+                request_miro: $('#miro-generate').prop('checked') ? '1' : '0',
                 color: App.Components.ColorSelection.getColor($appointmentColor),
                 status: $appointmentStatus.val(),
                 notes: $appointmentNotes.val(),

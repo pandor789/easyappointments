@@ -553,7 +553,7 @@ App.Pages.Providers = (function () {
      * @return {String} The html code that represents the record on the filter results list.
      */
     function getFilterHtml(provider) {
-        const name = provider.first_name + ' ' + provider.last_name;
+        const name = provider.settings?.username || provider.first_name || '#' + provider.id;
 
         let info = provider.email;
 

@@ -21,6 +21,8 @@
 require_once APPPATH . 'libraries/Caldav_journal.php';
 require_once APPPATH . 'libraries/Calendar_layers.php';
 
+require_once APPPATH.'libraries/Mirotalk_booking.php';
+
 class Calendar extends EA_Controller
 {
     public array $allowed_customer_fields = [
@@ -240,7 +242,16 @@ class Calendar extends EA_Controller
             );
         }
 
+        $meetingModes=[];
+        if (setting('owavi_mirotalk_enabled','0')==='1') {
+            $modes=$this->db->select('name,value')->like('name','owavi_mirotalk_service_','after')->get('settings')->result_array();
+            $modes=array_column($modes,'value','name');
+            foreach ($available_services as $service) {
+                $meetingModes[$service['id']]=$modes['owavi_mirotalk_service_'.$service['id']]??'onsite';
+            }
+        }
         script_vars([
+            'miro_modes'=>$meetingModes,
             'user_id' => $user_id,
             'role_slug' => $role_slug,
             'date_format' => setting('date_format'),
@@ -516,10 +527,18 @@ class Calendar extends EA_Controller
                         );
                     }
 
-                    // Jitsi integration: if enabled and meeting_link is empty, generate a Jitsi meeting link
-                    if (setting('jitsi_enabled') === '1' && empty($appointment['meeting_link'])) {
-                        $appointment['meeting_link'] = $this->jitsi_client->generate_link();
+                    if (empty($appointment['meeting_link'])) {
+                        $mode=Mirotalk_booking::mode((int)$appointment['id_services']);
+                        if ($mode==='video' || ($mode==='choice' && ($appointment['request_miro']??'')==='1')) {
+                            $base=Mirotalk_booking::base(setting('owavi_mirotalk_base',Mirotalk_booking::DEFAULT_URL));
+                            $previous=$manage_mode ? $this->appointments_model->find((int)$appointment['id']) : [];
+                            $old=(string)($previous['meeting_link']??'');
+                            $appointment['meeting_link']=Mirotalk_booking::isRoom($old,$base)?$old:Mirotalk_booking::room($base);
+                        } elseif (setting('owavi_mirotalk_enabled','0')!=='1' && setting('jitsi_enabled')==='1') {
+                            $appointment['meeting_link']=$this->jitsi_client->generate_link();
+                        }
                     }
+                    unset($appointment['request_miro']);
 
                     $this->appointments_model->only($appointment, $this->allowed_appointment_fields);
 

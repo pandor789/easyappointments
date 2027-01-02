@@ -3,10 +3,10 @@
 <?php $tr = static fn($fr,$en) => config('language') === 'french' ? $fr : $en; ?>
 <article id="rdv-credits-page" class="container py-4 py-lg-5">
     <div class="card mx-auto shadow-sm border-0 rounded-4 p-4 p-md-5" style="max-width: 46rem">
-        <div class="d-flex align-items-center gap-3 mb-4">
+        <div class="d-flex flex-wrap justify-content-center align-items-center gap-3 mb-4">
             <img src="<?= e(asset_url('assets/img/logo.png')) ?>" width="60" height="60" alt="">
             <div>
-                <span class="text-primary fw-semibold"><?= $tr('Crédits','Credits') ?> · LAB <?= e(config('lab_version')) ?></span>
+                <span class="text-primary fw-semibold"><?= $tr('À propos','About') ?> · LAB <?= e(config('lab_version')) ?></span>
                 <h1 class="h3 mt-1 mb-0">Gestionnaire de RDV</h1>
             </div>
         </div>
@@ -22,12 +22,12 @@
         <hr>
         <p class="small mb-2">Easy!Appointments <?= e(config('version')) ?> © Alex Tselegidis ·
             <a href="https://www.gnu.org/licenses/gpl-3.0.html" rel="noreferrer" target="_blank">GNU GPL v3</a></p>
-        <div class="d-flex flex-wrap gap-3 small">
+        <div class="d-flex justify-content-center flex-wrap gap-3 small">
             <a href="https://github.com/alextselegidis/easyappointments" rel="noreferrer" target="_blank"><?= $tr('Code source original','Original source') ?></a>
-            <a href="https://github.com/pandor789/easyappointments/tree/lab/rdv-access-v6" rel="noreferrer" target="_blank"><?= $tr('Code source de cette version','Source for this version') ?></a>
+            <a href="https://github.com/pandor789/easyappointments/tree/lab/rdv-console-v20" rel="noreferrer" target="_blank"><?= $tr('Code source de cette version','Source for this version') ?></a>
         </div>
         <?php if (can('view', PRIV_APPOINTMENTS)): ?>
-            <div class="mt-4"><a class="btn btn-outline-primary" href="<?= e(site_url('calendar')) ?>"><?= $tr('Retour au calendrier','Back to calendar') ?></a></div>
+            <div class="mt-4 text-center"><a class="btn btn-outline-primary" href="<?= e(site_url('calendar')) ?>"><?= $tr('Retour au calendrier','Back to calendar') ?></a></div>
         <?php endif; ?>
     </div>
 </article>

@@ -876,3 +876,101 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
     #account-page .rdv-account-options {border-left: 1px solid var(--bs-border-color); padding-left: 1.45rem;}
     #account-page .rdv-person-fields {padding-right: 1.45rem;}
 }
+
+// LAB console. Keep user input, tabular data and appointment content left aligned.
+#header.navbar {
+    #header-menu .nav-link {font-size:.9rem; padding:.7rem .68rem !important;}
+    #header-menu .dropdown-item {text-align:center; font-size:.875rem; padding:.55rem .85rem;}
+    #rdv-username {display:inline-block; max-width:12rem; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; vertical-align:bottom;}
+    #header-logo {font-size:.875rem;}
+    @media(min-width:992px) and (max-width:1199px) {
+        display:grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+        #header-menu {grid-column:2; max-width:calc(100vw - 130px);}
+        #header-menu .navbar-nav {flex-wrap:wrap; justify-content:center;}
+        #header-logo {grid-column:3;}
+        #header-logo span {display:none;}
+    }
+    @media(max-width:991px) {
+        #header-menu .dropdown-menu {margin:.2rem auto; max-width:22rem;}
+        #header-menu .nav-link {min-height:44px;}
+    }
+}
+#footer {font-size:.8rem; overflow-wrap:anywhere;}
+.backend-page {
+    font-size:.91rem;
+    :is(h4,h5,.btn-toolbar,.form-message) {text-align:center;}
+    h4 {font-size:1.14rem; font-weight:600 !important;}
+    h5 {font-size:1rem;}
+    .btn-toolbar,.modal-footer,fieldset>.d-flex.border-bottom {flex-wrap:wrap; justify-content:center !important;gap:.55rem;}
+    .btn:not(.btn-sm) {font-size:.9rem;}
+    .form-label {font-size:.875rem;}
+    .filter-records {text-align:center;}
+    .filter-records .entry {overflow-wrap:anywhere;}
+    :is(.record-details,.filter-records) .mb-4 {margin-bottom:.8rem !important;}
+    @media(min-width:768px) {
+        :is(.record-details,fieldset,.card) :is(.form-control,.form-select) {font-size:.9rem;}
+        :is(.record-details,fieldset) .mb-3 {margin-bottom:.58rem !important;}
+        :is(h4,h5).py-3 {padding-block:.65rem !important;}
+    }
+    @media(max-width:767px) {
+        :is(input.form-control,select.form-select,textarea.form-control) {font-size:1rem;}
+        .btn:not(.btn-sm) {min-height:40px;}
+    }
+}
+#settings-nav {
+    text-align:center; gap:.3rem;
+    .nav-item {margin-bottom:0 !important;}
+    .nav-link {display:flex;align-items:center;justify-content:center;min-height:38px;line-height:1.3;
+        font-size:.875rem;font-weight:500; padding:.5rem .55rem !important;border:1px solid transparent;
+        border-radius:.65rem;overflow-wrap:anywhere;}
+    .nav-link:is(:hover,:focus-visible,.active,[aria-current=page]) {background:var(--bs-primary-bg-subtle);color:var(--bs-primary-text-emphasis);}
+    @media(max-width:767px) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:1rem;
+        .nav-link {height:100%; min-height:44px;border-color:var(--bs-border-color);font-size:.84rem;}}
+}
+#calendar-page #calendar-toolbar {
+    justify-content:center; gap:.3rem;
+    .rdv-switch {margin-inline:0;text-align:center;}
+    #calendar-actions {justify-content:center;}
+    @media(min-width:576px) and (max-width:1099px) {#calendar-filter {flex-grow:0;}}
+}
+#calendar-page #layer-strip {
+    justify-content:center;text-align:center;
+    > .d-flex {justify-content:center;gap:.6rem !important;}
+    #calendar-layers-status {flex:0 1 auto;}
+}
+#calendar-page #calendar .fc-header-toolbar {justify-content:center;gap:.7rem;flex-wrap:wrap;}
+#rdv-list {
+    .rdv-header,.rdv-filters,.rdv-periods,.rdv-actions,.rdv-foot {justify-content:center;text-align:center;}
+    .rdv-header :is(h1,h2,h3) {font-size:1.32rem; margin-bottom:0;}
+    .rdv-find {max-width:26rem;}
+    .rdv-row {font-size:.9rem;padding:.9rem;}
+    .rdv-row strong {font-size:.96rem;}
+    #rdv-danger {padding:1rem;font-size:.86rem;}
+    #rdv-danger strong {font-size:.95rem;}
+}
+#rdv-credits-page {font-size:.94rem;h1 {font-size:1.4rem;} h2 {font-size:1.06rem;}}
+#rdv-mail {
+    .mail-numbers, .mail-meta, .mail-panel>h4, .mail-panel>.mail-hint {text-align:center;}
+    .mail-panel form.d-flex, #rdv-jobs .d-flex {justify-content:center;}
+    .mail-numbers div {padding:.7rem;}
+}
+.rdv-integrations {
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:.9rem;
+    .card {padding:1.1rem .95rem;align-items:center;border-radius:1rem;overflow-wrap:anywhere;}
+    h5 {font-size:1rem;margin-bottom:.3rem;}
+    p {line-height:1.52;max-width:42ch;}
+    a {min-width:8rem;}
+}
+#other-integrations summary {color:var(--bs-link-color);cursor:pointer;}
+#miro-form {max-width:43rem; border-radius:1rem;overflow-wrap:anywhere;}
+#rdv-gallery {
+    .letter-group {display:flex;justify-content:center;flex-wrap:wrap;align-items:center;gap:.35rem;margin:.5rem auto;}
+    .letter-group strong {width:100%;font-size:.85rem;}
+    button {border-radius:.65rem;min-height:36px;font-size:.86rem;}
+    button[aria-pressed=true] {color:white;background:#1556b9;border-color:#1556b9;}
+    #letter-preview {width:100%;margin:auto;border-radius:1rem;overflow:hidden;border:1px solid var(--bs-border-color);}
+    #letter-preview.phone {max-width:390px;}
+    iframe:not([hidden]) {display:block;width:100%;border:0;}
+    pre {white-space:pre-wrap;overflow-wrap:anywhere;margin:0;}
+    @media(max-width:575px) {button {min-height:42px;}}
+}

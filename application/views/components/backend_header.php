@@ -87,7 +87,7 @@
                 <a class="nav-link dropdown-toggle text-white fw-light py-3 px-3" href="#" data-bs-toggle="dropdown"
                    data-tippy-content="<?= lang('settings_hint') ?>">
                     <i class="fas fa-user me-2"></i>
-                    <?= e(vars('user_display_name')) ?>
+                    <span id="rdv-username"><?= e(vars('user_display_name')) ?></span>
                 </a>
                 <div class="dropdown-menu dropdown-menu-end">
                     <?php if (can('view', PRIV_SYSTEM_SETTINGS)): ?>
@@ -101,13 +101,9 @@
                         <i class="fas fa-user me-2"></i>
                         <?= lang('account') ?>
                     </a>
-                    <a class="dropdown-item" href="<?= site_url('credits') ?>">
-                        <i class="fas fa-award me-2" aria-hidden="true"></i>
-                        <?= config('language') === 'french' ? 'Crédits' : 'Credits' ?>
-                    </a>
                     <a class="dropdown-item" href="<?= site_url('about') ?>">
                         <i class="fas fa-info-circle me-2"></i>
-                        <?= lang('about') ?>
+                        <?= config('language')==='french'?'À propos':'About' ?>
                     </a>
                     <div class="dropdown-divider"></div>
                     <a class="dropdown-item" href="<?= site_url('booking') ?>" target="_blank">

@@ -65,7 +65,7 @@ final class Mail_center extends EA_Controller
         $pending = $this->db->select('appointment_id, kind, state, updated_at')
             ->where_in('state',['waiting','sending','verified','uncertain'])
             ->order_by('updated_at','ASC')->limit(30)->get('appointment_notification_outbox')->result_array();
-        $filter = (int)request('appointment',0);
+        $filter = max(0,(int)request('appointment',0));
         if ($filter>0) $this->db->where('appointment_id',$filter);
         $attempts = $this->db->where('created_at >=',gmdate('Y-m-d H:i:s',time()-30*86400))
             ->order_by('id','DESC')->limit(100)->get('mail_attempts')->result_array();
@@ -74,11 +74,51 @@ final class Mail_center extends EA_Controller
         html_vars(['page_title'=>config('language') === 'french' ? 'Messagerie et notifications' : 'Mail and notifications',
             'active_menu'=>PRIV_SYSTEM_SETTINGS,
             'user_display_name'=>$this->accounts->get_user_display_name(session('user_id')),
-            'mail_info'=>['reminders'=>!empty(Rdv_operations::row()['reminders']),'transport'=>$this->transport(), 'workers'=>Rdv_operations::status(Rdv_operations::row()), 'attempts'=>$attempts,'pending'=>$pending,
+            'mail_info'=>['cleared'=>$this->session->flashdata('journal_count'),'purgeToken'=>$this->purgeToken($filter,(int)($attempts[0]['id']??0)),'reminders'=>!empty(Rdv_operations::row()['reminders']),'transport'=>$this->transport(), 'workers'=>Rdv_operations::status(Rdv_operations::row()), 'attempts'=>$attempts,'pending'=>$pending,
                 'counts'=>array_column($counts,'quantity','state'),'filter'=>$filter,
                 'result'=>$this->session->flashdata('rdv_probe'),
                 'last'=>$last, 'enabled'=>filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN)]]);
         $this->load->view('pages/mail_center');
+    }
+
+    public function visuals(): void
+    {
+        method('get');
+        require_once APPPATH.'libraries/Letter_gallery.php';
+        $this->load->library('accounts');
+        html_vars(['page_title'=>config('language')==='french'?'Visuels des Courriels de RDV':'Appointment email previews',
+            'active_menu'=>PRIV_SYSTEM_SETTINGS,
+            'user_display_name'=>$this->accounts->get_user_display_name(session('user_id')),
+            'samples'=>Letter_gallery::examples(config('language'),(string)setting('company_name'))]);
+        $this->load->view('pages/letter_gallery');
+    }
+
+    /** Bind confirmation to the visible scope and high water mark. Never clear later messages. */
+    private function purgeToken(int $appointment,int $last): string
+    {
+        return hash_hmac('sha256','clear-attempts:'.session_id().':'.$this->admin['id'].':'.$appointment.':'.$last,Config::DB_PASSWORD);
+    }
+
+    public function clear_history(): void
+    {
+        if ($this->input->method()!=='post') { show_error('Method not allowed',405); return; }
+        $last=(int)$this->input->post('last');
+        $filter=(int)$this->input->post('appointment');
+        if ($last<1 || $filter<0 || $this->input->post('confirm')!=='clear' ||
+            !hash_equals($this->purgeToken($filter,$last),(string)$this->input->post('token'))) {
+            show_error('Invalid confirmation',400); return;
+        }
+        $db=$this->db;
+        if ($filter) $db->where('appointment_id',$filter);
+        // Keep active SMTP attempts and short-lived throttles. The outbox and cancellation
+        // history own delivery claims independently and are never modified here.
+        $ok=$db->where('id <=',$last)->where('state !=','started')
+            ->group_start()->where_not_in('kind',['test','resend'])
+            ->or_where('created_at <=',gmdate('Y-m-d H:i:s',time()-60))->group_end()
+            ->delete('mail_attempts');
+        if (!$ok) { show_error('Could not clear journal',500); return; }
+        $this->session->set_flashdata('journal_count',$db->affected_rows());
+        redirect('mail_center'.($filter?'?appointment='.$filter:'').'#mail-history','location',303);
     }
 
     public function configure(): void
