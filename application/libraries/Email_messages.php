@@ -136,6 +136,16 @@ class Email_messages
         $php_mailer->send();
     }
 
+    /** Reuse the current management link, without another calendar request or new RSVP. */
+    public function send_reminder(array $a,array $provider,array $service,array $customer,array $settings,string $link): void
+    {
+        [$subject,$html,$plain]=Appointment_letter::compose($a,$provider,$service,$customer,$settings,
+            $customer['language']??'french','customer','reminder',$customer['timezone']??null,$link);
+        $mailer=$this->get_php_mailer($customer['email'],$subject,$html,null,$plain);
+        $mailer->Timeout=12;
+        if (!$mailer->send()) throw new RuntimeException('Reminder delivery unconfirmed.');
+    }
+
     /**
      * Send an email with the appointment removal details.
      *

@@ -218,11 +218,8 @@ class Calendar extends EA_Controller
             }),
         );
 
-        // List uses the native appointment editor with a valid underlying calendar view.
-        $calendar_view = $show_list ? CALENDAR_VIEW_DEFAULT : request('view', $user['settings']['calendar_view']);
-        if (!in_array($calendar_view, [CALENDAR_VIEW_DEFAULT,CALENDAR_VIEW_TABLE], true)) {
-            $calendar_view = CALENDAR_VIEW_DEFAULT;
-        }
+        // Historical table preferences and bookmarks now open the standard calendar.
+        $calendar_view = CALENDAR_VIEW_DEFAULT;
 
         $appointment_status_options = setting('appointment_status_options');
 

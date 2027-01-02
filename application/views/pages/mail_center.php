@@ -13,6 +13,7 @@ $labels = [
     'local_delete'=>$t('Suppression locale','Local removal'),
     'waived'=>$t('Sans envoi · dérogation confirmée','Explicitly skipped'),
     'external'=>$t('Test externe','External test'),
+    'reminder'=>$t('Rappel à 24 h','24-hour reminder'), 'stale'=>$t('Coordonnées ou horaire modifiés','Address or time changed'),
     'resend'=>$t('Renvoi de confirmation','Resent confirmation'),
     'disabled'=>$t('Notifications désactivées','Notifications off'),
     'no_address'=>$t('Adresse absente ou invalide','Missing or invalid address'),

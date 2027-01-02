@@ -1226,6 +1226,11 @@ class Baikal_acceptance extends EA_Controller
             $moves()[1]['mail']==='accepted' && $moves()[1]['attempt_at'] && $moves()[1]['old_start']===$this->day(27,'12:00:00') &&
             $moves()[1]['new_start']===$this->day(27,'14:00:00') && $job($remoteId)['move_id']==$moves()[1]['id'],
             'Delivery outcome attributed to wrong displacement.');
+        $remoteLetters=array_values(array_filter($messages(),fn($m)=>in_array($customer['email'],array_column($m['To'],'Address'),true)));
+        $receivedMove=json_decode((string)$mail->get('api/v1/message/'.$remoteLetters[0]['ID'])->getBody(),true);
+        $this->verify(str_contains($receivedMove['HTML'],'<del ') && str_contains($receivedMove['Text'],'booking/reschedule/'),
+            'Missing previous slot in Baikal reschedule letter.');
+        $this->passed('Baikal move: comparison in delivered HTML and text');
         $this->passed('Baikal move history: old/new slots, no-address guidance, no duplicate, one customer SMTP receipt for latest change');
         $this->remove($remoteHref);
         $beforeDelete = count($messages());
@@ -2106,6 +2111,54 @@ class Baikal_acceptance extends EA_Controller
             ['audience'=>'customer','kind'=>'resend','state'=>'accepted'],
             ['audience'=>'provider','kind'=>'create','state'=>'accepted'],
         ],'Resuming a partial resend must only send the missing confirmation.');
+        // Independent, real SMTP to the disposable Mailpit process. No changes to the host clock.
+        $schedule=$job($partialId);
+        $due=strtotime($schedule['reminder_at'].' UTC');
+        $localRow=$this->appointments_model->find($partialId);
+        $localZone=new DateTimeZone($this->providers_model->find($pid)['timezone']);
+        $start=(new DateTimeImmutable($localRow['start_datetime'],$localZone))->getTimestamp();
+        $this->verify($due===$start-86400 && !empty(Rdv_operations::row()['reminders']),'Missing reminder or incorrect UTC due time.');
+        $attemptsBefore=count($inbox());
+        Appointment_reminder::process($due-1);
+        Rdv_operations::write(['reminders'=>0]);
+        Appointment_reminder::process($due);
+        Rdv_operations::write(['reminders'=>1,'notifications'=>0]);
+        Appointment_reminder::process($due);
+        Rdv_operations::write(['notifications'=>1]);
+        setting(['customer_notifications'=>'0']);
+        Appointment_reminder::process($due);
+        setting(['customer_notifications'=>'1']);
+        $this->verify(count($inbox())===$attemptsBefore && $job($partialId)['reminder_at'],'A disabled or premature reminder was sent.');
+        Appointment_reminder::process($due);
+        Appointment_reminder::process($due+15);
+        $notice=json_decode((string)$mail->get('api/v1/message/'.$inbox()[0]['ID'])->getBody(),true);
+        $this->verify(count($inbox())===$attemptsBefore+1 && !$job($partialId)['reminder_at'] &&
+            array_column($inbox()[0]['To'],'Address')===['partial-resend@example.org'] && empty($notice['Attachments']) &&
+            str_contains($notice['Text'],'booking/reschedule/'.$localRow['hash']) &&
+            $this->db->where(['appointment_id'=>$partialId,'kind'=>'reminder','state'=>'accepted'])->count_all_results('mail_attempts')===1,
+            'Reminder repeated, incorrectly addressed or missing its link.');
+        $this->passed('24h reminder: exact UTC time, pause, opt-out, single customer, no duplicate ICS or second handoff');
+        $later=['start_datetime'=>$this->day(34,'11:00:00'),'end_datetime'=>$this->day(34,'11:30:00')];
+        $this->db->update('appointments',$later,['id'=>$partialId]);
+        $newRow=$this->appointments_model->find($partialId);
+        Appointment_notification_outbox::enqueue($newRow,'save',true,'',$localRow);
+        $tick=time();
+        Appointment_notification_outbox::process($tick);
+        Appointment_notification_outbox::process($tick+31);
+        $changed=$job($partialId);
+        $newDue=strtotime($changed['reminder_at'].' UTC');
+        $this->verify($newDue===(new DateTimeImmutable($later['start_datetime'],$localZone))->getTimestamp()-86400 &&
+            $newDue>$due,'Changed appointment did not reschedule the reminder.');
+        $changedMail=array_values(array_filter($inbox(),fn($m)=>array_column($m['To'],'Address')===['partial-resend@example.org']))[0];
+        $received=json_decode((string)$mail->get('api/v1/message/'.$changedMail['ID'])->getBody(),true);
+        $this->verify(str_contains($received['HTML'],'<del ') && str_contains($received['Text'],'booking/reschedule/'),
+            'Missing previous slot on local reschedule.');
+        $this->db->update('users',['email'=>'another@example.org'],['id'=>$localRow['id_users_customer']]);
+        $beforeStale=count($inbox());
+        Appointment_reminder::process($newDue);
+        $this->verify(count($inbox())===$beforeStale && !$job($partialId)['reminder_at'] && !$job($manualId)['reminder_at'],
+            'Changed recipient or expired reminder was sent.');
+        $this->passed('Local update with comparison, reminder replan, changed address and late wake-up ignored');
         // Isolate the subsequent offline recovery exercise from these disposable local fixtures.
         $ids=[$manualId,$bothId,$partialId];
         $clients=array_column($this->db->where_in('id',$ids)->get('appointments')->result_array(),'id_users_customer');

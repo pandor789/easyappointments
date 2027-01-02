@@ -32,7 +32,6 @@ App.Pages.Account = (function () {
     const $currentPassword = $('#current-password');
     const $password = $('#password');
     const $retypePassword = $('#retype-password');
-    const $calendarView = $('#calendar-view');
     const notifications = $('#notifications');
     const $saveSettings = $('#save-settings');
     const $footerUserDisplayName = $('#footer-user-display-name');
@@ -119,7 +118,6 @@ App.Pages.Account = (function () {
         $username.val(account.settings.username);
         $password.val('');
         $retypePassword.val('');
-        $calendarView.val(account.settings.calendar_view);
         notifications.prop('checked', Boolean(Number(account.settings.notifications)));
     }
 
@@ -146,7 +144,7 @@ App.Pages.Account = (function () {
             settings: {
                 username: $username.val(),
                 password: $password.val() || undefined,
-                calendar_view: $calendarView.val(),
+                calendar_view: 'default',
                 notifications: Number(notifications.prop('checked')),
             },
         };

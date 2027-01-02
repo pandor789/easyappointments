@@ -23,7 +23,7 @@
             <?php $active = $active_menu == PRIV_APPOINTMENTS ? 'active' : ''; ?>
             <li class="nav-item text-center <?= $active . $hidden ?>" style="min-width: 100px;">
                 <a href="<?= site_url(
-                    'calendar' . (vars('calendar_view') === CALENDAR_VIEW_TABLE ? '?view=table' : ''),
+                    'calendar',
                 ) ?>"
                    class="nav-link text-white fw-light py-3 px-3"
                    data-tippy-content="<?= lang('manage_appointment_record_hint') ?>">

@@ -2,6 +2,7 @@
 
 require_once APPPATH . 'libraries/Move_history.php';
 require_once __DIR__.'/Appointment_delivery.php';
+require_once __DIR__.'/Appointment_reminder.php';
 
 /**
  * Latest appointment notification wins. Persisted in the same transaction as
@@ -36,7 +37,7 @@ class Appointment_notification_outbox
         $intent = self::$intent;
         $record = $intent['kind'] === 'delete' ? $before : $after;
         if ($record && !$record['is_unavailability']) {
-            self::enqueue($record, $intent['kind'], $intent['manage'], $intent['reason']);
+            self::enqueue($record, $intent['kind'], $intent['manage'], $intent['reason'], $before);
         }
     }
 
@@ -46,12 +47,12 @@ class Appointment_notification_outbox
         self::withIntent('delete',true,'',fn()=>self::persist($booking,'delete',true,'',true),$recipientHash);
     }
 
-    public static function enqueue(array $appointment, string $kind, bool $manage = true, string $reason = ''): void
+    public static function enqueue(array $appointment, string $kind, bool $manage = true, string $reason = '', ?array $before = null): void
     {
-        self::persist($appointment,$kind,$manage,$reason,false);
+        self::persist($appointment,$kind,$manage,$reason,false,$before);
     }
 
-    private static function persist(array $appointment, string $kind, bool $manage, string $reason, bool $localOnly): void
+    private static function persist(array $appointment, string $kind, bool $manage, string $reason, bool $localOnly, ?array $before = null): void
     {
         // Imported events and local restrictions never generate customer/provider mail.
         if (!empty($appointment['is_unavailability'])) return;
@@ -91,6 +92,9 @@ class Appointment_notification_outbox
                 Move_history::state((int)$previous['move_id'],'superseded');
             }
             $values = [
+                'slot_memory'=>$kind==='save' ? Appointment_reminder::memory($appointment,$before,$previous?:null) : null,
+                'reminder_at'=>null, 'reminder_key'=>null,
+                'reminded_for'=>$kind==='save' ? ($previous['reminded_for']??null) : null,
                 'move_id'=>null,
                 'provider_id' => $appointment['id_users_provider'], 'source_key' => $source, 'revision' => $revision,
                 'kind' => $kind, 'manage_mode' => (int) $manage,
@@ -126,7 +130,7 @@ class Appointment_notification_outbox
         }
     }
 
-    private static function verified(array $job, array $appointment, array $provider): bool
+    public static function verified(array $job, array $appointment, array $provider): bool
     {
         $CI = get_instance();
         $id = (int) $job['appointment_id'];
@@ -244,6 +248,7 @@ class Appointment_notification_outbox
                     $service = $CI->services_model->find((int) $appointment['id_services']);
                     $customer = $CI->customers_model->find((int) $appointment['id_users_customer']);
                     $settings = self::companySettings();
+                    if ($job['kind']==='save') $settings['previous_slots']=Appointment_reminder::previous($job,$appointment);
                     $claims = Appointment_delivery::claims($job,$customer,$provider);
                 } catch (Throwable $e) {
                     self::update($id, ['state' => 'waiting', 'verified_at' => null], $now);

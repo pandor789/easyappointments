@@ -34,7 +34,6 @@ App.Pages.Secretaries = (function () {
     const $password = $('#password');
     const $passwordConfirmation = $('#password-confirm');
     const $notifications = $('#notifications');
-    const $calendarView = $('#calendar-view');
     const $filterSecretaries = $('#filter-secretaries');
     let filterResults = {};
     let filterLimit = 20;
@@ -213,7 +212,7 @@ App.Pages.Secretaries = (function () {
                 settings: {
                     username: $username.val(),
                     notifications: Number($notifications.prop('checked')),
-                    calendar_view: $calendarView.val(),
+                    calendar_view: 'default',
                 },
             };
 
@@ -380,7 +379,6 @@ App.Pages.Secretaries = (function () {
         $filterSecretaries.find('.results').css('color', '');
         $secretaries.find('.record-details').find('input, select, textarea').val('').prop('disabled', true);
         $secretaries.find('.record-details .form-label span').prop('hidden', true);
-        $secretaries.find('.record-details #calendar-view').val('default');
         $secretaries.find('.record-details #timezone').val(vars('default_timezone'));
         $secretaries.find('.record-details #language').val(vars('default_language'));
         $secretaries.find('.record-details #notifications').prop('checked', true);
@@ -415,7 +413,6 @@ App.Pages.Secretaries = (function () {
         $ldapDn.val(secretary.ldap_dn);
 
         $username.val(secretary.settings.username);
-        $calendarView.val(secretary.settings.calendar_view);
         $notifications.prop('checked', Boolean(Number(secretary.settings.notifications)));
 
         $('#secretary-providers input:checkbox').prop('checked', false);

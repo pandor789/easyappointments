@@ -128,6 +128,7 @@ class Notifications
                             $customer['timezone'],
                             'customer', $manage_mode,
                         ));
+                    Appointment_reminder::accepted($appointment,$provider,$customer,'customer');
                     $delivered = true;
                     if ($moveId) Move_history::state($moveId,'accepted');
                 } catch (Throwable $e) {
@@ -171,6 +172,7 @@ class Notifications
                             $provider['timezone'],
                             'provider', $manage_mode,
                         ));
+                    Appointment_reminder::accepted($appointment,$provider,$customer,'provider');
                     $delivered = true;
                 } catch (Throwable $e) {
                     $failed = true;
@@ -210,6 +212,7 @@ class Notifications
                             $admin['timezone'],
                             'admin', $manage_mode,
                         ));
+                    Appointment_reminder::accepted($appointment,$provider,$customer,'admin');
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to admin', $appointment['id'] ?? null);
@@ -249,6 +252,7 @@ class Notifications
                             $secretary['timezone'],
                             'secretary', $manage_mode,
                         ));
+                    Appointment_reminder::accepted($appointment,$provider,$customer,'secretary');
                 } catch (Throwable $e) {
                     $failed = true;
                     $this->log_exception($e, 'appointment-saved to secretary', $appointment['id'] ?? null);

@@ -98,14 +98,14 @@
             <input id="customer-id" type="hidden">
 
             <div class="row">
-                <div class="col-12 col-lg-6" style="margin-left: 0;">
+                <div class="col-12 col-lg-6 rdv-person-fields" style="margin-left: 0;">
                     <h4 class="mb-3 fw-light">
                         <?= lang('details') ?>
                     </h4>
 
                     <div id="form-message" class="alert" style="display:none;"></div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label for="first-name" class="form-label">
                             <?= lang('first_name') ?>
                             <?php if (vars('require_first_name')): ?>
@@ -117,7 +117,7 @@
                                disabled/>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label for="last-name" class="form-label">
                             <?= lang('last_name') ?>
                             <?php if (vars('require_last_name')): ?>
@@ -164,7 +164,7 @@
                                maxlength="120" disabled/>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label for="city" class="form-label">
                             <?= lang('city') ?>
                             <?php if (vars('require_city')): ?>
@@ -175,7 +175,7 @@
                                maxlength="120" disabled/>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label for="zip-code" class="form-label">
                             <?= lang('zip_code') ?>
                             <?php if (vars('require_zip_code')): ?>

@@ -208,6 +208,7 @@ class Console extends EA_Controller
             exit(1);
         }
         Appointment_notification_outbox::process();
+        Appointment_reminder::process();
         // Keep only recent technical metadata. Never delete or replay queue items here.
         $this->db->where('created_at <',gmdate('Y-m-d H:i:s', time()-30*86400))->delete('mail_attempts');
         touch(FCPATH . 'storage/cache/rdv-mail-worker.stamp');

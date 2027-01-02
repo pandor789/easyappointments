@@ -34,7 +34,6 @@ App.Pages.Admins = (function () {
     const $password = $('#password');
     const $passwordConfirmation = $('#password-confirm');
     const $notifications = $('#notifications');
-    const $calendarView = $('#calendar-view');
     const $filterAdmins = $('#filter-admins');
     let filterResults = {};
     let filterLimit = 20;
@@ -205,7 +204,7 @@ App.Pages.Admins = (function () {
                 settings: {
                     username: $username.val(),
                     notifications: Number($notifications.prop('checked')),
-                    calendar_view: $calendarView.val(),
+                    calendar_view: 'default',
                 },
             };
 
@@ -354,7 +353,6 @@ App.Pages.Admins = (function () {
         $admins.find('.save-cancel-group').hide();
         $admins.find('.record-details').find('input, select, textarea').val('').prop('disabled', true);
         $admins.find('.record-details .form-label span').prop('hidden', true);
-        $admins.find('.record-details #calendar-view').val('default');
         $admins.find('.record-details #language').val(vars('default_language'));
         $admins.find('.record-details #timezone').val(vars('default_timezone'));
         $admins.find('.record-details #notifications').prop('checked', true);
@@ -386,7 +384,6 @@ App.Pages.Admins = (function () {
         $ldapDn.val(admin.ldap_dn);
 
         $username.val(admin.settings.username);
-        $calendarView.val(admin.settings.calendar_view);
         $notifications.prop('checked', Boolean(Number(admin.settings.notifications)));
     }
 

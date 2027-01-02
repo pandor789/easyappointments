@@ -137,12 +137,13 @@ final class Appointment_delivery
             if ($targets[$role]['eligibility']!=='ready') throw new DomainException('invalid');
         }
         $settings=Appointment_notification_outbox::companySettings();
+        $settings['previous_slots']=Appointment_reminder::previous($job,$row);
         $result=[];
         foreach ($selected as $role) {
             $email=$targets[$role]['email'];
             $move=$active && $role==='customer' ? (int)($job['move_id']??0) : 0;
             if ($pending) self::claim($job,$role,$email,'started');
-            $ok=$ci->notifications->send_appointment_saved_now($row,$service,$p,$c,$settings,false,$move,$role);
+            $ok=$ci->notifications->send_appointment_saved_now($row,$service,$p,$c,$settings,!empty($settings['previous_slots']) && (!$active || ($pending && $job['manage_mode'])),$move,$role);
             $result[$role]=$ok?'accepted':'uncertain';
             if ($pending) self::claim($job,$role,$email,$result[$role]);
         }

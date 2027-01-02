@@ -26,6 +26,7 @@ on:
       - lab/rdv-sender-v16
       - lab/rdv-resend-v17
       - lab/rdv-letters-v18
+      - lab/rdv-reminders-v19
 permissions:
   contents: read
 jobs:
@@ -94,6 +95,14 @@ jobs:
       - name: Test appointment letters, timezone boundaries and interface labels
         run: |
           php -l application/libraries/Ics_file.php
+          php -l application/migrations/078_appointment_reminders.php
+          php -l application/libraries/Appointment_reminder.php
+          php -l application/libraries/Appointment_delivery.php
+          php -l application/libraries/Move_history.php
+          for page in account admins providers secretaries customers calendar; do
+            php -l "application/views/pages/$page.php"
+            node --check "assets/js/pages/$page.js"
+          done
           php -l application/language/french/translations_lang.php
           php -l application/language/english/translations_lang.php
           LETTER_SAMPLE=1 php tests/Integration/Ics/appointment_letter_test.php

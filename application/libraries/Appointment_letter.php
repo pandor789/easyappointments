@@ -44,17 +44,33 @@ final class Appointment_letter
         $name = static fn(array $p): string => trim(($p['first_name']??'').' '.($p['last_name']??''));
         $person = $name($client ? $provider : $customer);
         $serviceTitle = trim($service['name']??'') ?: $t('Rendez-vous','Appointment');
+        $previous = '';
+        $changeLabel = '';
+        $slots = $settings['previous_slots']??[];
+        $pair = $slots[$audience]??$slots['original']??null;
+        if ($edit && is_array($pair) && count($pair)===2 && $pair!==[$start->getTimestamp(),$end->getTimestamp()]) {
+            $oldStart = $start->setTimestamp($pair[0]);
+            $oldEnd = $end->setTimestamp($pair[1]);
+            $newDay = $oldStart->format('Ymd')!==$start->format('Ymd');
+            $changeLabel = $newDay ? $t('Nouvelle date','New date') : $t('Nouvel horaire','New time');
+            $previous = self::date($oldStart,$fr)[0].' · '.$oldStart->format('H:i').
+                ($oldStart->getOffset()!==$oldEnd->getOffset()?' UTC'.$oldStart->format('P'):'').' – '.
+                ($oldStart->format('Ymd')!==$oldEnd->format('Ymd') ? self::date($oldEnd,$fr)[0].' ' : '').
+                $oldEnd->format('H:i').' · '.$zone->getName().($zone->getName()==='UTC'?'':' (UTC'.$oldEnd->format('P').')');
+        }
         $title = match($event) {
+            'reminder' => $t('Rappel de votre rendez-vous','Appointment reminder'),
             'cancel' => $t('Rendez-vous annulé','Appointment cancelled'),
-            'update' => $t('Rendez-vous modifié','Appointment updated'),
+            'update' => $previous ? $t('Rendez-vous déplacé','Appointment rescheduled') : $t('Rendez-vous modifié','Appointment updated'),
             default => $client ? $t('Rendez-vous confirmé','Appointment confirmed') : $t('Nouveau rendez-vous','New appointment'),
         };
         $subject = $title.' · '.$start->format($fr?'d/m/Y à H:i':'M j, Y H:i').' '.$zone->getName();
         $first = trim((string)($client ? ($customer['first_name']??'') : ($audience==='provider' ? ($provider['first_name']??'') : '')));
         $hello = $t('Bonjour','Hello').($first!==''?' '.$first:'').',';
         $intro = match($event) {
+            'reminder' => $t('Votre rendez-vous approche. Voici les informations utiles pour notre échange.','Your appointment is coming up. Here are the details for our meeting.'),
             'cancel' => $t('Le rendez-vous ci-dessous a été annulé.','The appointment below has been cancelled.'),
-            'update' => $t('Voici les informations à jour pour votre rendez-vous.','Here are the latest details for your appointment.'),
+            'update' => $previous ? $t('Merci de retenir le nouveau créneau ci-dessous.','Please note the new time below.') : $t('Voici les informations à jour pour votre rendez-vous.','Here are the latest details for your appointment.'),
             default => $client ? $t('Merci pour votre réservation. Voici les détails de notre échange.','Thank you for booking. Here are the details of our meeting.')
                 : $t('Un nouveau rendez-vous figure dans votre agenda.','A new appointment is on your calendar.'),
         };
@@ -88,7 +104,7 @@ final class Appointment_letter
                 $add($t('Statut','Status'),$status);
             }
             $add($t('À propos du rendez-vous','About the appointment'),$service['description']??'');
-            $add($t('Message','Message'),$appointment['notes']??'');
+            if ($event!=='reminder') $add($t('Message','Message'),$appointment['notes']??'');
         }
         if (!$client) {
             $add($t('Organisation','Organization'),$appointment['owavi_organisation']??'');
@@ -112,7 +128,11 @@ final class Appointment_letter
         $meta = $duration.($format ? '  ·  '.$format : '');
         $closing = $client && !$cancel ? $t('Les idées prennent forme au fil des échanges.','Ideas take shape through conversation.') : '';
         $notice = $actions ? $t('Pour protéger vos informations, gardez ce message privé.','To protect your information, keep this message private.') : '';
-        $lines = [$title,'',$hello,$intro,'',$day,$clock.' · '.$zoneLabel,$serviceTitle,$with,$meta,''];
+        $oldLabel = $t('Ancien créneau','Previous time');
+        $lines = [$title,'',$hello,$intro,''];
+        if ($previous) array_push($lines,$changeLabel);
+        array_push($lines,$day,$clock.' · '.$zoneLabel,$serviceTitle,$with,$meta,'');
+        if ($previous) array_push($lines,$oldLabel,$previous,'');
         foreach ($actions as [$label,$url]) array_push($lines,$label,$url,'');
         foreach ($details as [$label,$value]) array_push($lines,$label,$value,'');
         $plain = trim(implode("\n",array_merge($lines,[$notice,'',$brand,$website,$closing])));

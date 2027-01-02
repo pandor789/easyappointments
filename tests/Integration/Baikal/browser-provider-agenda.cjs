@@ -88,7 +88,7 @@ const assert = require('node:assert/strict');
         await page.waitForSelector('#calendar');
         assert.equal(await page.locator('#footer img[alt*="Tselegidis"],#footer a[href*="alextselegidis"]').count(),0);
         assert(!(await page.innerText('#footer')).includes('Software Development'));
-        assert((await page.innerText('#footer')).includes('1.6.1~ynh28'));
+        assert((await page.innerText('#footer')).includes('1.6.1~ynh29'));
         await page.click('#rdv-credits');
         await page.waitForSelector('#rdv-credits-page');
         const credits=await page.innerText('#rdv-credits-page');
@@ -163,7 +163,21 @@ const assert = require('node:assert/strict');
         }
         await page.setViewportSize({width:1440,height:940});
         console.log('PASS: Private history, edit and erase dialogs on desktop and phone without submit');
+        await page.goto(base+'account');
+        await page.waitForSelector('#account-page #first-name');
+        assert.equal(await page.locator('#calendar-view').count(),0);
+        for (const width of [1440,820,390,320]) {
+            await page.setViewportSize({width,height:860});
+            const [a,b]=await Promise.all(['#first-name','#last-name'].map(id=>page.locator(id).boundingBox()));
+            assert(a && b && a.x>=0 && b.x+b.width<=width+1, 'Name inputs overflow '+width);
+            assert(width>=576 ? Math.abs(a.y-b.y)<3 : b.y>a.y+a.height,'Account layout '+width);
+            assert(await page.isVisible('#save-settings') && await page.isVisible('#timezone'));
+        }
+        console.log('PASS: Compact account layout on desktop, tablet and phone, calendar option removed');
+        await page.setViewportSize({width:1440,height:940});
         await page.goto(base+'calendar?view=table');
+        assert.equal(await page.locator('a[href*="view=table"],#calendar-view').count(),0);
+        await page.waitForSelector('#layer-strip');
         await page.waitForSelector('#rdv-open');
         await page.click('#rdv-open');
         await page.selectOption('#rdv-provider',String(pid));

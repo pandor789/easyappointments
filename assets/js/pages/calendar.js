@@ -188,11 +188,7 @@ App.Pages.Calendar = (function () {
      */
     function initialize() {
         // Load and initialize the calendar view.
-        if (vars('calendar_view') === 'table') {
-            App.Utils.CalendarTableView.initialize();
-        } else {
-            App.Utils.CalendarDefaultView.initialize();
-        }
+        App.Utils.CalendarDefaultView.initialize();
 
         App.Pages.Calendar.addEventListeners();
     }

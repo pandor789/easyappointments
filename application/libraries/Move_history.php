@@ -19,7 +19,7 @@ final class Move_history
             'changed_at'=>gmdate('Y-m-d H:i:s'),'mail'=>$mail,
         ])) throw new RuntimeException('Cannot record remote change.');
         $move = (int)$db->insert_id();
-        Appointment_notification_outbox::enqueue($after,'save',true);
+        Appointment_notification_outbox::enqueue($after,'save',true,'',$before);
         if (!$db->where(['appointment_id'=>$id,'kind'=>'save','revision'=>Caldav_journal::localHash($after)])
             ->where_in('state',['waiting','verified'])->update('appointment_notification_outbox',['move_id'=>$move]) ||
             $db->affected_rows()!==1) throw new RuntimeException('Cannot associate change notification.');

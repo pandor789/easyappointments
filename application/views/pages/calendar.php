@@ -89,20 +89,6 @@
                 <i class="fas fa-sync-alt"></i>
             </button>
 
-            <?php if (vars('calendar_view') === CALENDAR_VIEW_DEFAULT): ?>
-                <a class="btn btn-light mb-0" href="<?= site_url('calendar?view=table') ?>"
-                   data-tippy-content="<?= lang('table') ?>">
-                    <i class="fas fa-table"></i>
-                </a>
-            <?php endif; ?>
-
-            <?php if (vars('calendar_view') === CALENDAR_VIEW_TABLE): ?>
-                <a class="btn btn-light mb-0" href="<?= site_url('calendar?view=default') ?>"
-                   data-tippy-content="<?= lang('default') ?>">
-                    <i class="fas fa-calendar-alt"></i>
-                </a>
-            <?php endif; ?>
-
         </div>
     </div>
 
@@ -216,7 +202,6 @@
 <script src="<?= asset_url('assets/vendor/jquery-jeditable/jquery.jeditable.min.js') ?>"></script>
 <script src="<?= asset_url('assets/js/utils/ui.js') ?>"></script>
 <script src="<?= asset_url('assets/js/utils/calendar_default_view.js') ?>"></script>
-<script src="<?= asset_url('assets/js/utils/calendar_table_view.js') ?>"></script>
 <script src="<?= asset_url('assets/js/utils/calendar_event_popover.js') ?>"></script>
 <script src="<?= asset_url('assets/js/http/calendar_http_client.js') ?>"></script>
 <script src="<?= asset_url('assets/js/http/customers_http_client.js') ?>"></script>

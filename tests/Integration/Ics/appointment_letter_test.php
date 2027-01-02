@@ -17,13 +17,20 @@ $via='https://example.invalid/';
 $samples=[];
 foreach (['french','english'] as $language) {
     foreach (['customer','provider','secretary','admin'] as $role) {
-        foreach (['create','update','cancel'] as $action) {
+        foreach (['create','update','cancel','reminder'] as $action) {
+            if ($action==='reminder' && $role!=='customer') continue;
             $link=$via.($role==='customer'?'booking':'calendar').'/reschedule/demo';
             $a=$booking;
             if ($action==='update') $a['meeting_link']=$room;
-            [$subject,$html,$text]=Appointment_letter::compose($a,$host,$service,$guest,$profile,$language,$role,$action,
+            $params=$profile;
+            if ($action==='update') $params['previous_slots']=['original'=>[strtotime('2027-01-18 09:00 UTC'),strtotime('2027-01-18 09:30 UTC')]];
+            [$subject,$html,$text]=Appointment_letter::compose($a,$host,$service,$guest,$params,$language,$role,$action,
                 'Europe/Paris',$link,'Indisponibilité exceptionnelle');
+            verifyLetter(str_contains($html,'<del ')===($action==='update'),'Old time formatting');
+            if ($action==='reminder') verifyLetter(str_contains($subject,$language==='french'?'Rappel':'reminder'),'Reminder subject');
             foreach ([$html,$text] as $body) {
+                if ($action==='update') verifyLetter(str_contains($body,'10:00 – 10:30') &&
+                    str_contains($body,$language==='french'?'Nouvelle date':'New date'),'Previous date in local timezone');
                 verifyLetter(str_contains($body,'14:15 – 14:45') && str_contains($body,'Europe/Paris (UTC+01:00)'), 'Winter timezone');
                 verifyLetter(str_contains($body,$role==='customer'?'Alex Martin':'Camille Durand'), 'Audience');
                 verifyLetter(str_contains($body,$guest['email'])===($role!=='customer'),'Contact privacy');
@@ -56,7 +63,14 @@ $event=Sabre\VObject\Reader::read($raw)->VEVENT;
 verifyLetter((string)$event->UID===$booking['id_caldav_calendar'] && (string)$event->DTSTART==='20270119T131500Z'
     && isset($event->ORGANIZER,$event->ATTENDEE) && str_contains((string)$event->DESCRIPTION,$room)
     && !preg_match('/PRIVATE-NOTE|000-0000|@/i',(string)$event->DESCRIPTION),'ICS');
-echo "LETTER_OK 24 audience/language/action combinations, clocks, calendar, escaping and privacy\n";
+$params=$profile+['previous_slots'=>['customer'=>[strtotime('2027-01-19 08:00 UTC'),strtotime('2027-01-19 08:30 UTC')]]];
+[, $html,$text]=Appointment_letter::compose($booking,$host,$service,$guest,$params,'french','customer','update','Europe/Paris');
+verifyLetter(str_contains($html,'Nouvel horaire') && str_contains($text,'09:00 – 09:30'),'Same-day move');
+$samples['customer-same-day']=$html;
+$params['previous_slots']['customer']=[strtotime('2027-01-19 13:15 UTC'),strtotime('2027-01-19 13:45 UTC')];
+[, $html,$text]=Appointment_letter::compose($booking,$host,$service,$guest,$params,'french','customer','update','Europe/Paris');
+verifyLetter(!str_contains($html,'<del ') && !str_contains($text,'Ancien créneau'),'Non-time edit');
+echo "LETTER_OK 26 audience/language/action combinations, clocks, calendar, escaping and privacy\n";
 if (getenv('LETTER_SAMPLE')==='1') {
     foreach ($samples as $name=>$html) {
         foreach (str_split(base64_encode($html),2400) as $part) echo "SAMPLE $name $part\n";

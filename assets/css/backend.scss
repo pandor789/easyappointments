@@ -841,3 +841,38 @@ html:has(#calendar-page), body:has(#calendar-page) { overflow-x: clip; }
         .rdv-find { flex-basis:160px; }
     }
 }
+
+// Compact the administrative forms without changing public booking or calendar controls.
+:is(#account-page,#providers-page,#admins-page,#secretaries-page,#customers-page,#services-page,#general-settings-page,#booking-settings-page) {
+    .form-label {font-size: .9rem; line-height: 1.35; font-weight: 500; margin-bottom: .28rem;}
+    :is(.record-details,fieldset) .mb-3 {margin-bottom: .72rem !important;}
+    :is(.record-details,fieldset) .mb-4 {margin-bottom: .95rem !important;}
+    fieldset .mb-5 {margin-bottom: 1.3rem !important;}
+    :is(.record-details,fieldset) :is(input.form-control,select.form-select,textarea.form-control) {
+        font-size: .95rem; line-height: 1.4; padding-block: .4rem; border-radius: .55rem;
+        max-width: 100%; min-width: 0;
+    }
+    textarea.form-control {resize: vertical; min-height: 4.5rem;}
+    .rdv-group-title {
+        font-size: 1rem; line-height: 1.35; font-weight: 600; color: var(--bs-emphasis-color);
+        margin: 0 0 .85rem; padding: 0 0 .55rem; border-bottom: 1px solid var(--bs-border-color);
+    }
+    .rdv-person-fields {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 .85rem; align-content: start; min-width: 0;
+        > * {grid-column: 1 / -1; min-width: 0;}
+        > .rdv-short-field {grid-column: auto;}
+        > .rdv-short-field {display: flex; flex-direction: column;}
+        > .rdv-short-field .form-control {margin-top: auto;}
+    }
+    @media (max-width: 575px) {
+        .rdv-person-fields {grid-template-columns: minmax(0,1fr);}
+        :is(.record-details,fieldset) :is(input.form-control,select.form-select,textarea.form-control) {
+            min-height: 44px; font-size: 1rem;
+        }
+    }
+}
+@media(min-width:992px) {
+    :is(#providers-page,#admins-page,#secretaries-page,#customers-page) .record-details {max-width: 940px;}
+    #account-page .rdv-account-options {border-left: 1px solid var(--bs-border-color); padding-left: 1.45rem;}
+    #account-page .rdv-person-fields {padding-right: 1.45rem;}
+}

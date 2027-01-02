@@ -74,7 +74,7 @@ final class Mail_center extends EA_Controller
         html_vars(['page_title'=>config('language') === 'french' ? 'Messagerie et notifications' : 'Mail and notifications',
             'active_menu'=>PRIV_SYSTEM_SETTINGS,
             'user_display_name'=>$this->accounts->get_user_display_name(session('user_id')),
-            'mail_info'=>['transport'=>$this->transport(), 'workers'=>Rdv_operations::status(Rdv_operations::row()), 'attempts'=>$attempts,'pending'=>$pending,
+            'mail_info'=>['reminders'=>!empty(Rdv_operations::row()['reminders']),'transport'=>$this->transport(), 'workers'=>Rdv_operations::status(Rdv_operations::row()), 'attempts'=>$attempts,'pending'=>$pending,
                 'counts'=>array_column($counts,'quantity','state'),'filter'=>$filter,
                 'result'=>$this->session->flashdata('rdv_probe'),
                 'last'=>$last, 'enabled'=>filter_var(setting('customer_notifications'),FILTER_VALIDATE_BOOLEAN)]]);
@@ -92,6 +92,7 @@ final class Mail_center extends EA_Controller
             $switches = Rdv_operations::switches($input);
             if ($action==='workers') {
                 if ($switches['notifications'] && empty(Rdv_operations::row()['notifications']) && !$this->transport()['configured']) throw new DomainException('unconfigured');
+                if (isset($input['reminder_form'])) $switches['reminders']=(int)(($input['reminders']??'')==='1');
                 Rdv_operations::write($switches);
                 $result = 'workers';
             } else {

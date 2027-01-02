@@ -128,6 +128,7 @@ class Account extends EA_Controller
             $this->users_model->optional($account, $this->optional_user_fields);
 
             $this->users_model->only($account['settings'], $this->allowed_user_setting_fields);
+            $account['settings']['calendar_view'] = CALENDAR_VIEW_DEFAULT;
 
             $this->users_model->optional($account['settings'], $this->optional_user_setting_fields);
 

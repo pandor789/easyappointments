@@ -64,8 +64,8 @@
             <input type="hidden" id="id" class="record-id">
 
             <div class="row">
-                <div class="details col-12 col-lg-6">
-                    <div class="mb-3">
+                <div class="details col-12 col-lg-6 rdv-person-fields">
+                    <div class="mb-3 rdv-short-field">
                         <label class="form-label" for="first-name">
                             <?= lang('first_name') ?>
                             <span class="text-danger" hidden>*</span>
@@ -73,7 +73,7 @@
                         <input id="first-name" class="form-control required" maxlength="256" disabled>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label class="form-label" for="last-name">
                             <?= lang('last_name') ?>
                             <span class="text-danger" hidden>*</span>
@@ -89,14 +89,14 @@
                         <input id="email" class="form-control required" maxlength="512" disabled>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label class="form-label" for="phone-number">
                             <?= lang('phone_number') ?>
                         </label>
                         <input id="phone-number" class="form-control" maxlength="128" disabled>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label class="form-label" for="mobile-number">
                             <?= lang('mobile_number') ?>
 
@@ -119,14 +119,14 @@
                         <input id="city" class="form-control" maxlength="256" disabled>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label class="form-label" for="state">
                             <?= lang('state') ?>
                         </label>
                         <input id="state" class="form-control" maxlength="128" disabled>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-3 rdv-short-field">
                         <label class="form-label" for="zip-code">
                             <?= lang('zip_code') ?>
                         </label>
@@ -168,16 +168,6 @@
                                maxlength="512" autocomplete="new-password" disabled>
                     </div>
 
-                    <div class="mb-3">
-                        <label class="form-label" for="calendar-view">
-                            <?= lang('calendar') ?>
-                            <span class="text-danger" hidden>*</span>
-                        </label>
-                        <select id="calendar-view" class="form-select required" disabled>
-                            <option value="default"><?= lang('default') ?></option>
-                            <option value="table"><?= lang('table') ?></option>
-                        </select>
-                    </div>
 
                     <div class="mb-3">
                         <label class="form-label" for="language">

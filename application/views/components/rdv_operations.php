@@ -81,6 +81,14 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <input type="hidden" name="csrf_token" value="<?= e(vars('csrf_token')) ?>">
 <input type="hidden" name="action" value="workers">
 <?php $checks(false); ?>
+<input type="hidden" name="reminder_form" value="1">
+<div class="mt-2 border-top pt-2">
+<label class="d-flex align-items-center gap-2" for="rdv-reminders">
+    <input type="checkbox" class="form-check-input m-0" name="reminders" id="rdv-reminders" value="1" <?= $m['reminders']?'checked':'' ?>>
+    <strong><?= $t('Rappel client 24 h avant le rendez-vous','Customer reminder 24 hours before the appointment') ?></strong>
+</label>
+<p class="mail-hint mb-0"><?= $t('Un e-mail par créneau confirmé plus de 24 h à l’avance. La file d’envoi et les e-mails clients doivent être actifs. Après une interruption, les rappels de plus d’une heure sont ignorés.', 'One email per time slot confirmed more than 24 hours ahead. Requires an active queue and customer emails. Reminders more than one hour late are skipped.') ?></p>
+</div>
 <p class="mail-hint mt-2"><?= $t('Heure du dernier réveil du minuteur, même en pause. Vérifiez le résultat par organisateur dans les intégrations. Les tâches actives traitent aussi les opérations en attente des agendas partagés. Une pause laisse finir le traitement en cours.', 'Last timer wake-up, including while paused. Check organizer results in Integrations. Active tasks include pending operations on shared calendars. Pausing lets current work finish.') ?></p>
 <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary" type="submit"><?= $t('Enregistrer les tâches','Save tasks') ?></button>
 <a class="btn btn-light" href="<?= e(site_url('caldav_settings')) ?>">Baïkal</a>

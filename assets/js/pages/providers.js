@@ -35,7 +35,6 @@ App.Pages.Providers = (function () {
     const $password = $('#password');
     const $passwordConfirmation = $('#password-confirm');
     const $notifications = $('#notifications');
-    const $calendarView = $('#calendar-view');
     const $filterProviders = $('#filter-providers');
     let filterResults = {};
     let filterLimit = 20;
@@ -206,7 +205,7 @@ App.Pages.Providers = (function () {
                     working_plan: JSON.stringify(workingPlan),
                     working_plan_exceptions: JSON.stringify(workingPlanManager.getWorkingPlanExceptions()),
                     notifications: Number($notifications.prop('checked')),
-                    calendar_view: $calendarView.val(),
+                    calendar_view: 'default',
                 },
             };
 
@@ -389,7 +388,6 @@ App.Pages.Providers = (function () {
         $providers.find('.record-details h4 a').remove();
         $providers.find('.record-details').find('input, select, textarea').val('').prop('disabled', true);
         $providers.find('.record-details .form-label span').prop('hidden', true);
-        $providers.find('.record-details #calendar-view').val('default');
         $providers.find('.record-details #language').val(vars('default_language'));
         $providers.find('.record-details #timezone').val(vars('default_timezone'));
         $providers.find('.record-details #is-private').prop('checked', false);
@@ -438,7 +436,6 @@ App.Pages.Providers = (function () {
         $ldapDn.val(provider.ldap_dn);
 
         $username.val(provider.settings.username);
-        $calendarView.val(provider.settings.calendar_view);
         $notifications.prop('checked', Boolean(Number(provider.settings.notifications)));
 
         // Add dedicated provider link.

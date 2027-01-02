@@ -33,6 +33,7 @@ $tint = $cancel ? '#fff1f3' : '#edf5ff';
 <p style="margin:0 0 22px;color:#354f69"><?= $esc($hello) ?><br><?= $esc($intro) ?></p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;background:<?= $tint ?>;border-radius:16px">
 <tr><td class="slot" style="padding:23px 24px">
+<?php if ($previous): ?><div style="font:bold 13px/18px Arial,Helvetica,sans-serif;letter-spacing:1.2px;text-transform:uppercase;color:#1455c2;margin-bottom:12px"><?= $esc($changeLabel) ?></div><?php endif ?>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed">
 <tr><td class="tile" width="64" valign="middle" style="width:64px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
@@ -50,6 +51,12 @@ $tint = $cancel ? '#fff1f3' : '#edf5ff';
 <?php if ($with): ?><div style="font-size:16px;color:#243f5b"><?= $esc($with) ?></div><?php endif ?>
 <div style="font-size:14px;color:#415e7a;margin-top:3px"><?= $esc($meta) ?></div>
 </div></td></tr></table>
+<?php if ($previous): ?>
+<div style="margin-top:16px;color:#52677e;font-size:15px;line-height:22px">
+<strong><?= $esc($oldLabel) ?></strong><br>
+<del style="text-decoration:line-through"><?= $esc($previous) ?></del>
+</div>
+<?php endif ?>
 <?php foreach ($actions as $i=>[$label,$url]): ?>
 <div class="actions" style="margin-top:<?= $i?12:24 ?>px">
 <a href="<?= $esc($url) ?>" style="font:bold 16px/22px Arial,Helvetica,sans-serif;color:<?= $i?'#1455c2':'#fff' ?>;background:<?= $i?'#fff':'#1557ca' ?>;border:1px solid <?= $i?'#a6c1ec':'#1557ca' ?>;border-radius:12px;display:inline-block;padding:13px 21px;text-decoration:none;mso-padding-alt:12px"><?= $esc($label) ?></a>
