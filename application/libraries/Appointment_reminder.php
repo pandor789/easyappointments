@@ -58,6 +58,7 @@ final class Appointment_reminder
             if ($role==='customer' && $job['revision']===Caldav_journal::localHash($a)) {
                 $due=$times[0]-self::ADVANCE;
                 $eligible=$due>time() && gmdate('Y-m-d H:i:s',$times[0])!==$job['reminded_for'];
+                $changes['reminder_checked']=null;
                 $changes['reminder_at']=$eligible?gmdate('Y-m-d H:i:s',$due):null;
                 $changes['reminder_key']=$eligible?self::recipient($a,$customer['email']):null;
             }
@@ -85,11 +86,13 @@ final class Appointment_reminder
             $empty=['reminder_at'=>null,'reminder_key'=>null];
             $db->where('reminder_at <',gmdate('Y-m-d H:i:s',$now-self::GRACE))->update(self::TABLE,$empty);
             $jobs=$db->where(['kind'=>'save','state'=>'sent'])->where('reminder_at <=',gmdate('Y-m-d H:i:s',$now))
-                ->order_by('reminder_at','ASC')->limit(10)->get(self::TABLE)->result_array();
+                ->order_by('reminder_checked','ASC')->order_by('reminder_at','ASC')->limit(10)->get(self::TABLE)->result_array();
             foreach ($jobs as $job) {
                 $id=(int)$job['appointment_id'];
                 $key=['appointment_id'=>$id,'kind'=>'save','state'=>'sent','revision'=>$job['revision'],'reminder_at'=>$job['reminder_at']];
                 try {
+                    // A temporarily unreachable calendar must not monopolize every batch.
+                    $db->update(self::TABLE,['reminder_checked'=>gmdate('Y-m-d H:i:s',$now)],$key);
                     $a=$db->get_where('appointments',['id'=>$id,'is_unavailability'=>0])->row_array();
                     if (!$a || empty($a['hash']) || empty($a['id_users_customer']) || empty($a['id_services']) ||
                         $a['id_users_provider']!=$job['provider_id'] || Caldav_journal::localHash($a)!==$job['revision'] ||
