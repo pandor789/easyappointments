@@ -116,7 +116,7 @@ App.Utils.CalendarDefaultView = (function () {
             if (provider.outlook_last_success) div.textContent += ' (' + layerSyncTime(provider.outlook_last_success, provider.timezone) + ')';
             status.appendChild(div);
         });
-        if (!providers.length) status.textContent = layerLabel('Aucun prestataire dans ce filtre.', 'No provider in this filter.');
+        if (!providers.length) status.textContent = layerLabel('Aucun organisateur dans ce filtre.', 'No provider in this filter.');
     }
 
     function externalEvent(source, title, start, end, providerName) {
@@ -231,7 +231,7 @@ App.Utils.CalendarDefaultView = (function () {
     }
 
     /**
-     * Check if the selected filter is a provider.
+     * Check if the selected filter is an organizer.
      *
      * @returns {boolean}
      */
@@ -240,7 +240,7 @@ App.Utils.CalendarDefaultView = (function () {
     }
 
     /**
-     * Find a provider by ID from available providers.
+     * Find an organizer by ID from available providers.
      *
      * @param {number} providerId - Provider ID to find.
      * @returns {Object|undefined} Provider object or undefined.
@@ -1482,7 +1482,7 @@ App.Utils.CalendarDefaultView = (function () {
 
         $('#insert-working-plan-exception').hide();
 
-        // Select provider if user is a provider
+        // Select provider if user is an organizer
         if (vars('role_slug') === App.Layouts.Backend.DB_SLUG_PROVIDER) {
             $selectFilterItem.find('optgroup:eq(0) option[value="' + vars('user_id') + '"]').prop('selected', true);
         }

@@ -17,7 +17,7 @@
             <a href="https://alextselegidis.com/" rel="noreferrer" target="_blank">Alex Tselegidis</a>
             <?= $tr('et développé avec les contributions de sa communauté.', 'and developed with contributions from its community.') ?></p>
         <h2 class="h5 mt-3"><?= $tr('Adaptations et contributions','Adaptations and contributions') ?></h2>
-        <p><?= $tr('Cette version a été adaptée et enrichie avec l’aide de l’intelligence artificielle (IA). Les évolutions portent notamment sur le parcours de réservation, la gestion des rendez-vous par prestataire et les intégrations Baïkal et Outlook.',
+        <p><?= $tr('Cette version a été adaptée et enrichie avec l’aide de l’intelligence artificielle (IA). Les évolutions portent notamment sur le parcours de réservation, la gestion des rendez-vous par organisateur et les intégrations Baïkal et Outlook.',
             'This version was adapted and extended with the help of artificial intelligence (AI). Changes include the booking experience, appointment management by provider, and Baikal and Outlook integrations.') ?></p>
         <hr>
         <p class="small mb-2">Easy!Appointments <?= e(config('version')) ?> © Alex Tselegidis ·

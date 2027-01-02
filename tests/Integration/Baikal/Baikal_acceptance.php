@@ -1077,6 +1077,13 @@ class Baikal_acceptance extends EA_Controller
         $this->verify(!empty($body['Attachments']), 'Customer calendar invitation missing.');
         $this->verify(str_contains(($body['HTML'] ?? '') . ($body['Text'] ?? ''), 'booking/reschedule/' . $appointment['hash']),
             'Customer management link missing from delivered email.');
+        foreach ([[$body,'booking'],[$providerBody,'calendar']] as [$messageBody,$route]) {
+            $url=$route.'/reschedule/'.$appointment['hash'];
+            $this->verify(str_contains($messageBody['HTML'],$url) && str_contains($messageBody['Text'],$url)
+                && !str_contains($messageBody['HTML'],'cid:logo') && !str_contains($messageBody['Text'],'@media')
+                && !str_contains($messageBody['HTML'],'>Booked<'),'Rendered appointment alternatives or routing failed.');
+        }
+        $this->passed('Mailpit HTML and text letters include the proper management links without a remote logo');
         $this->passed('Verified delay: no mail before 30 seconds; real SMTP email contains customer management link');
 
         // Use the actual emailed link and public HTTP endpoints, without a back-office session.

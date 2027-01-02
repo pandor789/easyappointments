@@ -79,7 +79,7 @@ App.Components.AppointmentsModal = (function () {
             !vars('privileges')?.appointments?.delete) return;
         const fr = lang('delete') === 'Supprimer';
         const question = fr
-            ? 'Annuler définitivement ce rendez-vous et notifier le client et le prestataire selon leurs préférences ?'
+            ? 'Annuler définitivement ce rendez-vous et notifier le client et l’organisateur selon leurs préférences ?'
             : 'Cancel this appointment and notify the customer and provider according to their notification settings?';
         if (!window.confirm(question)) return;
         if (control) $(control).prop('disabled', true);
@@ -127,7 +127,7 @@ App.Components.AppointmentsModal = (function () {
             parent.append(element);
             return element;
         };
-        const targetName=role=>role==='customer'?t('Client','Customer'):t('Prestataire','Provider');
+        const targetName=role=>role==='customer'?t('Client','Customer'):t('Organisateur','Organizer');
         const show=message=>{
             panel.hidden=false;
             panel.replaceChildren();

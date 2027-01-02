@@ -1,0 +1,64 @@
+<?php
+declare(strict_types=1);
+define('BASEPATH', __DIR__);
+$root=dirname(__DIR__,3);
+require $root.'/vendor/autoload.php';
+require $root.'/application/libraries/Appointment_letter.php';
+require $root.'/application/libraries/Ics_file.php';
+function verifyLetter(bool $pass, string $reason): void { if (!$pass) throw new RuntimeException($reason); }
+$booking = ['id'=>37,'start_datetime'=>'2027-01-19 13:15:00','end_datetime'=>'2027-01-19 13:45:00',
+    'location'=>'12, rue des Jardins, Bordeaux','id_caldav_calendar'=>'fixture-37@example.invalid','update_datetime'=>'2027-01-02 12:00:00'];
+$host=['first_name'=>'Alex','last_name'=>'Martin','email'=>'alex@example.invalid','timezone'=>'UTC','phone_number'=>'+1 (000) 000-0000'];
+$guest=['first_name'=>'Camille','last_name'=>'Durand','email'=>'camille@example.invalid','address'=>'','phone_number'=>''];
+$service=['name'=>'Entretien'];
+$profile=['company_name'=>'Atelier Horizon','company_link'=>'https://example.invalid'];
+$room='https://example.invalid/meeting';
+$via='https://example.invalid/';
+$samples=[];
+foreach (['french','english'] as $language) {
+    foreach (['customer','provider','secretary','admin'] as $role) {
+        foreach (['create','update','cancel'] as $action) {
+            $link=$via.($role==='customer'?'booking':'calendar').'/reschedule/demo';
+            $a=$booking;
+            if ($action==='update') $a['meeting_link']=$room;
+            [$subject,$html,$text]=Appointment_letter::compose($a,$host,$service,$guest,$profile,$language,$role,$action,
+                'Europe/Paris',$link,'Indisponibilité exceptionnelle');
+            foreach ([$html,$text] as $body) {
+                verifyLetter(str_contains($body,'14:15 – 14:45') && str_contains($body,'Europe/Paris (UTC+01:00)'), 'Winter timezone');
+                verifyLetter(str_contains($body,$role==='customer'?'Alex Martin':'Camille Durand'), 'Audience');
+                verifyLetter(str_contains($body,$guest['email'])===($role!=='customer'),'Contact privacy');
+                verifyLetter(str_contains($body,$link)===($action!=='cancel'),'Wrong management URL');
+                verifyLetter(str_contains($body,$room)===($action==='update'),'Wrong video URL');
+                verifyLetter(str_contains($body,'Indisponibilité exceptionnelle')===($action==='cancel'),'Cancellation reason');
+                verifyLetter(!preg_match('/Booked|cid:logo|000-0000|Exécutant|Prestataire|\bProvider\b/i',$body), 'Old fields');
+            }
+            verifyLetter(!str_contains($text,'<style') && !str_contains($text,'@media') && !str_contains($subject,'Camille'),'Plain text and subject privacy');
+            if ($language==='french' && ($role==='customer' || ($role==='provider' && $action==='create'))) {
+                $samples[$role.'-'.$action]=$html;
+            }
+        }
+    }
+}
+foreach ([
+    ['2027-07-14 08:00:00','2027-07-14 08:30:00','10:00 – 10:30'],
+    ['2027-01-19 03:15:00','2027-01-19 03:45:00','04:15 – 04:45'],
+    ['2027-01-19 22:45:00','2027-01-19 23:15:00','23:45 – Mercredi 20 janvier 2027 00:15'],
+    ['2027-10-31 00:45:00','2027-10-31 01:15:00','02:45 UTC+02:00 – 02:15 UTC+01:00'],
+] as [$start,$end,$expected]) {
+    $test=array_replace($booking,['start_datetime'=>$start,'end_datetime'=>$end,'meeting_link'=>'javascript:bad','notes'=>'<em>Échange</em>']);
+    [$subject,$html,$text]=Appointment_letter::compose($test,$host,$service,$guest,$profile,'french','customer','update','Europe/Paris','javascript:bad');
+    verifyLetter(str_contains($html,$expected) && str_contains($text,$expected),'Clock change '.$expected);
+    verifyLetter(!str_contains($html,'javascript:') && str_contains($html,'&lt;em&gt;'),'Escaping');
+}
+$ics=(new ReflectionClass(Ics_file::class))->newInstanceWithoutConstructor();
+$raw=$ics->get_stream($booking+['meeting_link'=>$room,'notes'=>'PRIVATE-NOTE'],$service,$host,$guest,true);
+$event=Sabre\VObject\Reader::read($raw)->VEVENT;
+verifyLetter((string)$event->UID===$booking['id_caldav_calendar'] && (string)$event->DTSTART==='20270119T131500Z'
+    && isset($event->ORGANIZER,$event->ATTENDEE) && str_contains((string)$event->DESCRIPTION,$room)
+    && !preg_match('/PRIVATE-NOTE|000-0000|@/i',(string)$event->DESCRIPTION),'ICS');
+echo "LETTER_OK 24 audience/language/action combinations, clocks, calendar, escaping and privacy\n";
+if (getenv('LETTER_SAMPLE')==='1') {
+    foreach ($samples as $name=>$html) {
+        foreach (str_split(base64_encode($html),2400) as $part) echo "SAMPLE $name $part\n";
+    }
+}

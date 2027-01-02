@@ -34,7 +34,7 @@ $messages = [
                 <div class="alert <?= in_array($feedback, ['connected','refreshed','disconnected','renamed'], true) ? 'alert-success' : 'alert-warning' ?>" role="status"><?= e($messages[$feedback]) ?></div>
             <?php endif; ?>
             <form method="get" action="<?= site_url('outlook_settings') ?>" class="card card-body mb-4">
-                <label class="form-label fw-semibold" for="outlook-provider"><?= $t('Prestataire', 'Provider') ?></label>
+                <label class="form-label fw-semibold" for="outlook-provider"><?= $t('Organisateur', 'Organizer') ?></label>
                 <div class="d-flex flex-wrap gap-2">
                     <select class="form-select flex-grow-1 w-auto" name="provider_id" id="outlook-provider" <?= !$selected ? 'disabled' : '' ?>>
                         <?php foreach (vars('outlook_providers') as $provider): ?>

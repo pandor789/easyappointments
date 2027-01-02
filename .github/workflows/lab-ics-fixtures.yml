@@ -25,6 +25,7 @@ on:
       - lab/rdv-smtp-v15
       - lab/rdv-sender-v16
       - lab/rdv-resend-v17
+      - lab/rdv-letters-v18
 permissions:
   contents: read
 jobs:
@@ -90,6 +91,13 @@ jobs:
           php -l application/views/pages/integrations.php
           php -l application/views/pages/caldav_settings.php
           php -l tests/Integration/Baikal/Baikal_acceptance.php
+      - name: Test appointment letters, timezone boundaries and interface labels
+        run: |
+          php -l application/libraries/Ics_file.php
+          php -l application/language/french/translations_lang.php
+          php -l application/language/english/translations_lang.php
+          LETTER_SAMPLE=1 php tests/Integration/Ics/appointment_letter_test.php
+          if grep -riInE 'prestataires?|exécutants?' application/views application/language/french assets/js --include='*.php' --include='*.js' --exclude='*.min.js' | cut -c1-160 | grep .; then exit 1; fi
       - run: php tests/Integration/Ics/ics_busy_source_test.php
       - run: php tests/Integration/Ics/calendar_supervision_test.php
       - run: php tests/Integration/Ics/calendar_layers_subscription_test.php

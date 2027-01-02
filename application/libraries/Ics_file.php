@@ -60,7 +60,7 @@ class Ics_file
      * @throws CalendarEventException
      * @throws Exception
      */
-    public function get_stream(array $appointment, array $service, array $provider, array $customer): string
+    public function get_stream(array $appointment, array $service, array $provider, array $customer, bool $invitation = false): string
     {
         $appointment_timezone = new DateTimeZone($provider['timezone']);
 
@@ -86,39 +86,50 @@ class Ics_file
             $event->addLocation($location);
         }
 
-        $meeting_link_content = [];
+        if ($invitation) {
+            // The calendar already carries the organizer, attendees, time and location.
+            // Never copy address books, internal notes or private management links into an invitation.
+            $description = [trim((string)$service['name'])];
+            $room = trim((string)($appointment['meeting_link'] ?? ''));
+            if (filter_var($room,FILTER_VALIDATE_URL) && strtolower((string)parse_url($room,PHP_URL_SCHEME)) === 'https') {
+                $description[] = $room;
+            }
+        } else {
+            $meeting_link_content = [];
 
-        if (!empty($appointment['meeting_link'])) {
-            $meeting_link_content[] = '';
-            $meeting_link_content[] = lang('meeting_link') . ': ' . $appointment['meeting_link'];
-            $meeting_link_content[] = '';
+            if (!empty($appointment['meeting_link'])) {
+                $meeting_link_content[] = '';
+                $meeting_link_content[] = lang('meeting_link') . ': ' . $appointment['meeting_link'];
+                $meeting_link_content[] = '';
+            }
+
+            $description = [
+                ...$meeting_link_content,
+                '',
+                lang('provider'),
+                '',
+                lang('name') . ': ' . $provider['first_name'] . ' ' . $provider['last_name'],
+                lang('email') . ': ' . $provider['email'],
+                lang('phone_number') . ': ' . $provider['phone_number'],
+                lang('address') . ': ' . $provider['address'],
+                lang('city') . ': ' . $provider['city'],
+                lang('zip_code') . ': ' . $provider['zip_code'],
+                '',
+                lang('customer'),
+                '',
+                lang('name') . ': ' . $customer['first_name'] . ' ' . $customer['last_name'],
+                lang('email') . ': ' . $customer['email'],
+                lang('phone_number') . ': ' . ($customer['phone_number'] ?? '-'),
+                lang('address') . ': ' . $customer['address'],
+                lang('city') . ': ' . $customer['city'],
+                lang('zip_code') . ': ' . $customer['zip_code'],
+                '',
+                lang('notes'),
+                '',
+                $appointment['notes'],
+            ];
+
         }
-
-        $description = [
-            ...$meeting_link_content,
-            '',
-            lang('provider'),
-            '',
-            lang('name') . ': ' . $provider['first_name'] . ' ' . $provider['last_name'],
-            lang('email') . ': ' . $provider['email'],
-            lang('phone_number') . ': ' . $provider['phone_number'],
-            lang('address') . ': ' . $provider['address'],
-            lang('city') . ': ' . $provider['city'],
-            lang('zip_code') . ': ' . $provider['zip_code'],
-            '',
-            lang('customer'),
-            '',
-            lang('name') . ': ' . $customer['first_name'] . ' ' . $customer['last_name'],
-            lang('email') . ': ' . $customer['email'],
-            lang('phone_number') . ': ' . ($customer['phone_number'] ?? '-'),
-            lang('address') . ': ' . $customer['address'],
-            lang('city') . ': ' . $customer['city'],
-            lang('zip_code') . ': ' . $customer['zip_code'],
-            '',
-            lang('notes'),
-            '',
-            $appointment['notes'],
-        ];
 
         $event->setDescription(implode("\\n", $description));
 

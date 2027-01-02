@@ -65,7 +65,7 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <h4><?= $t('Après réussite du test','After a successful test') ?></h4>
 <?php $checks(true); ?>
 <label class="d-block mt-3"><input type="checkbox" class="form-check-input me-2" name="customers" value="1" <?= (!$smtp['managed'] && !$smtp['configured']) || $m['enabled']?'checked':'' ?>><?= $t('Activer les notifications clients dans les paramètres de réservation','Enable customer notifications in booking settings') ?></label>
-<p class="mail-hint mt-2"><?= $t('Les tâches sélectionnées reprendront les opérations en attente pour tous les prestataires connectés. La synchronisation peut écrire dans Baïkal, même si le calendrier est partagé. Outlook reste en lecture seule.', 'Selected tasks resume pending work for all connected providers. Sync can write to shared Baikal calendars. Outlook remains read-only.') ?></p>
+<p class="mail-hint mt-2"><?= $t('Les tâches sélectionnées reprendront les opérations en attente pour tous les organisateurs connectés. La synchronisation peut écrire dans Baïkal, même si le calendrier est partagé. Outlook reste en lecture seule.', 'Selected tasks resume pending work for all connected providers. Sync can write to shared Baikal calendars. Outlook remains read-only.') ?></p>
 <label class="d-block mb-3"><input type="checkbox" class="form-check-input me-2" required name="confirm" value="self"><?= $t('Envoyer le test à mon compte administrateur','Send test to my administrator account') ?> (<?= e($smtp['recipient']) ?>)</label>
 <div class="d-flex flex-wrap gap-2">
 <button class="btn btn-primary" type="submit" name="scope" value="identity"><?= $t('Tester et enregistrer l’expéditeur','Test and save sender') ?></button>
@@ -81,7 +81,7 @@ $checks=static function(bool $setup) use($m,$tasks,$smtp,$t) { ?>
 <input type="hidden" name="csrf_token" value="<?= e(vars('csrf_token')) ?>">
 <input type="hidden" name="action" value="workers">
 <?php $checks(false); ?>
-<p class="mail-hint mt-2"><?= $t('Heure du dernier réveil du minuteur, même en pause. Vérifiez le résultat par prestataire dans les intégrations. Les tâches actives traitent aussi les opérations en attente des agendas partagés. Une pause laisse finir le traitement en cours.', 'Last timer wake-up, including while paused. Check provider results in Integrations. Active tasks include pending operations on shared calendars. Pausing lets current work finish.') ?></p>
+<p class="mail-hint mt-2"><?= $t('Heure du dernier réveil du minuteur, même en pause. Vérifiez le résultat par organisateur dans les intégrations. Les tâches actives traitent aussi les opérations en attente des agendas partagés. Une pause laisse finir le traitement en cours.', 'Last timer wake-up, including while paused. Check provider results in Integrations. Active tasks include pending operations on shared calendars. Pausing lets current work finish.') ?></p>
 <div class="d-flex flex-wrap gap-2"><button class="btn btn-outline-primary" type="submit"><?= $t('Enregistrer les tâches','Save tasks') ?></button>
 <a class="btn btn-light" href="<?= e(site_url('caldav_settings')) ?>">Baïkal</a>
 <a class="btn btn-light" href="<?= e(site_url('outlook_settings')) ?>">Outlook</a>

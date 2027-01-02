@@ -16,7 +16,7 @@ $labels = [
     'resend'=>$t('Renvoi de confirmation','Resent confirmation'),
     'disabled'=>$t('Notifications désactivées','Notifications off'),
     'no_address'=>$t('Adresse absente ou invalide','Missing or invalid address'),
-    'customer'=>$t('Client','Customer'), 'provider'=>$t('Prestataire','Provider'),
+    'customer'=>$t('Client','Customer'), 'provider'=>$t('Organisateur','Organizer'),
     'secretary'=>$t('Secrétariat','Secretary'), 'admin'=>'Admin',
     'create'=>$t('Création','Booking'), 'update'=>$t('Modification','Change'),
     'save'=>$t('Réservation','Booking'), 'delete'=>$t('Annulation','Cancellation'), 'test'=>'Test SMTP',

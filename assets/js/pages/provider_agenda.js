@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const current=a.delivery?.[role];
             if (!current) continue;
             const label=App.Components.AppointmentsModal.deliveryLabel;
-            const name=role==='customer'?t('Client','Customer'):t('Prestataire','Provider');
+            const name=role==='customer'?t('Client','Customer'):t('Organisateur','Organizer');
             const badge=node('span','rdv-mail-status',name+' · '+label(current.state));
             badge.dataset.state=current.state;
             if (current.last) {
@@ -134,8 +134,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!provider.value) {
             el('results').removeAttribute('aria-busy');
             el('status').textContent = provider.options.length === 1 ?
-                t('Aucun prestataire accessible avec ce compte.', 'No providers available to this account.') :
-                t('Choisissez un prestataire pour afficher ses rendez-vous.', 'Select a provider to see bookings.');
+                t('Aucun organisateur accessible avec ce compte.', 'No providers available to this account.') :
+                t('Choisissez un organisateur pour afficher ses rendez-vous.', 'Select an organizer to see bookings.');
             return;
         }
         el('status').textContent = t('Chargement…','Loading…');
@@ -145,7 +145,7 @@ document.addEventListener('DOMContentLoaded', () => {
             page = result.page;
             panelButtons.forEach(b => el('count-'+b.dataset.period).textContent = result.counts[b.dataset.period]);
             el('status').textContent = (result.rows.length ?
-                t('Heures du prestataire','Provider time')+' · '+result.timezone+' · '+t('Rendez-vous EA uniquement','EA appointments only') :
+                t('Horaires de l’organisateur','Organizer time')+' · '+result.timezone+' · '+t('Rendez-vous EA uniquement','EA appointments only') :
                 t('Aucun rendez-vous correspondant.','No matching appointments.'));
             el('results').replaceChildren(...result.rows.map(a=>row(a,revision)));
             el('pages').hidden = result.pages <= 1;
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el('heading').focus({preventScroll:true});
         window.scrollTo(0,0);
         if (requested && !provider.value) {
-            announce(t('Prestataire indisponible pour ce compte.', 'Provider unavailable for this account.'));
+            announce(t('Organisateur indisponible pour ce compte.', 'Provider unavailable for this account.'));
         }
     };
     const showGrid = () => {
@@ -239,7 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
         unknown:t('Identifiant Baïkal sans historique vérifiable.','Calendar ID without verified history.'),
         offline:t('Connexion Baïkal désactivée. Vérifiez la source d’origine.','Baikal disabled. Review the original source.'),
         archive:t('Restauration locale avec un ancien lien.','Local archive with a historic mapping.'),
-        other_source:t('Autre prestataire ou ancien calendrier. Vérifiez la source.','Another provider or previous calendar. Review source.'),
+        other_source:t('Autre organisateur ou ancien calendrier. Vérifiez la source.','Another provider or previous calendar. Review source.'),
         unverified:t('Origine ou version non vérifiée. Audit Baïkal nécessaire.','Unverified source or revision. Review Baikal.'),
         modified:t('Modification locale non vérifiée. Contrôlez la synchronisation.','Unverified local edit. Check sync.'),
         duplicate:t('Plusieurs liens vers la même copie. Vérifiez les doublons.','Multiple links to the same copy. Check duplicates.'),

@@ -48,7 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const reasons = {
         booking: t('Désactivez temporairement les réservations publiques.', 'Temporarily disable public booking.'),
         notifications: t('Des notifications sont en attente.', 'Notifications pending.'),
-        references: t('Prestataire, fuseau ou prestation incompatibles.', 'Provider, timezone or service mismatch.'),
+        references: t('Organisateur, fuseau ou prestation incompatibles.', 'Organizer, timezone or service mismatch.'),
         customers: t('Fiches modifiées ou ambiguës.', 'Changed or ambiguous customer data.'),
         overlap: t('Des créneaux sont déjà occupés.', 'Existing appointments or busy intervals overlap.'),
     };

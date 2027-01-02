@@ -16,6 +16,7 @@ use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\SMTP;
 
 require_once APPPATH . 'libraries/Rdv_operations.php';
+require_once __DIR__.'/Appointment_letter.php';
 
 /**
  * Email messages library.
@@ -81,40 +82,52 @@ class Email_messages
         string $recipient_email,
         string $ics_stream,
         ?string $timezone = null,
+        string $audience = 'customer',
+        bool $changed = false,
     ): void {
-        $appointment_timezone = new DateTimeZone($provider['timezone']);
+        $language = config('language');
+        $plain = null;
+        if (in_array($language,['french','english'],true)) {
+            [$subject,$html,$plain] = Appointment_letter::compose(
+                $appointment, $provider, $service, $customer, $settings, $language, $audience,
+                $changed ? 'update' : 'create', $timezone, $appointment_link
+            );
+        } else {
+            // Preserve native templates for other installed language packs.
+            $appointment_timezone = new DateTimeZone($provider['timezone']);
 
-        $appointment_start = new DateTime($appointment['start_datetime'], $appointment_timezone);
+            $appointment_start = new DateTime($appointment['start_datetime'], $appointment_timezone);
 
-        $appointment_end = new DateTime($appointment['end_datetime'], $appointment_timezone);
+            $appointment_end = new DateTime($appointment['end_datetime'], $appointment_timezone);
 
-        if ($timezone && $timezone !== $provider['timezone']) {
-            $custom_timezone = new DateTimeZone($timezone);
+            if ($timezone && $timezone !== $provider['timezone']) {
+                $custom_timezone = new DateTimeZone($timezone);
 
-            $appointment_start->setTimezone($custom_timezone);
-            $appointment['start_datetime'] = $appointment_start->format('Y-m-d H:i:s');
+                $appointment_start->setTimezone($custom_timezone);
+                $appointment['start_datetime'] = $appointment_start->format('Y-m-d H:i:s');
 
-            $appointment_end->setTimezone($custom_timezone);
-            $appointment['end_datetime'] = $appointment_end->format('Y-m-d H:i:s');
+                $appointment_end->setTimezone($custom_timezone);
+                $appointment['end_datetime'] = $appointment_end->format('Y-m-d H:i:s');
+            }
+
+            $html = $this->CI->load->view(
+                'emails/appointment_saved_email',
+                [
+                    'subject' => $subject,
+                    'message' => $message,
+                    'appointment' => $appointment,
+                    'service' => $service,
+                    'provider' => $provider,
+                    'customer' => $customer,
+                    'settings' => $settings,
+                    'timezone' => $timezone,
+                    'appointment_link' => $appointment_link,
+                ],
+                true,
+            );
         }
 
-        $html = $this->CI->load->view(
-            'emails/appointment_saved_email',
-            [
-                'subject' => $subject,
-                'message' => $message,
-                'appointment' => $appointment,
-                'service' => $service,
-                'provider' => $provider,
-                'customer' => $customer,
-                'settings' => $settings,
-                'timezone' => $timezone,
-                'appointment_link' => $appointment_link,
-            ],
-            true,
-        );
-
-        $php_mailer = $this->get_php_mailer($recipient_email, $subject, $html);
+        $php_mailer = $this->get_php_mailer($recipient_email, $subject, $html, null, $plain);
 
         if ($ics_stream !== '') {
             $php_mailer->addStringAttachment($ics_stream, 'invitation.ics', PHPMailer::ENCODING_BASE64, 'text/calendar');
@@ -148,40 +161,51 @@ class Email_messages
         string $recipient_email,
         ?string $reason = null,
         ?string $timezone = null,
+        string $audience = 'customer',
     ): void {
-        $appointment_timezone = new DateTimeZone($provider['timezone']);
+        $language = config('language');
+        $plain = null;
+        if (in_array($language,['french','english'],true)) {
+            [$subject,$html,$plain] = Appointment_letter::compose(
+                $appointment, $provider, $service, $customer, $settings, $language, $audience,
+                'cancel', $timezone, '', $reason
+            );
+        } else {
+            // Preserve native templates for other installed language packs.
+            $appointment_timezone = new DateTimeZone($provider['timezone']);
 
-        $appointment_start = new DateTime($appointment['start_datetime'], $appointment_timezone);
+            $appointment_start = new DateTime($appointment['start_datetime'], $appointment_timezone);
 
-        $appointment_end = new DateTime($appointment['end_datetime'], $appointment_timezone);
+            $appointment_end = new DateTime($appointment['end_datetime'], $appointment_timezone);
 
-        if ($timezone && $timezone !== $provider['timezone']) {
-            $custom_timezone = new DateTimeZone($timezone);
+            if ($timezone && $timezone !== $provider['timezone']) {
+                $custom_timezone = new DateTimeZone($timezone);
 
-            $appointment_start->setTimezone($custom_timezone);
-            $appointment['start_datetime'] = $appointment_start->format('Y-m-d H:i:s');
+                $appointment_start->setTimezone($custom_timezone);
+                $appointment['start_datetime'] = $appointment_start->format('Y-m-d H:i:s');
 
-            $appointment_end->setTimezone($custom_timezone);
-            $appointment['end_datetime'] = $appointment_end->format('Y-m-d H:i:s');
+                $appointment_end->setTimezone($custom_timezone);
+                $appointment['end_datetime'] = $appointment_end->format('Y-m-d H:i:s');
+            }
+
+            $html = $this->CI->load->view(
+                'emails/appointment_deleted_email',
+                [
+                    'appointment' => $appointment,
+                    'service' => $service,
+                    'provider' => $provider,
+                    'customer' => $customer,
+                    'settings' => $settings,
+                    'timezone' => $timezone,
+                    'reason' => $reason,
+                ],
+                true,
+            );
+
+            $subject = lang('appointment_cancelled_title');
         }
 
-        $html = $this->CI->load->view(
-            'emails/appointment_deleted_email',
-            [
-                'appointment' => $appointment,
-                'service' => $service,
-                'provider' => $provider,
-                'customer' => $customer,
-                'settings' => $settings,
-                'timezone' => $timezone,
-                'reason' => $reason,
-            ],
-            true,
-        );
-
-        $subject = lang('appointment_cancelled_title');
-
-        $php_mailer = $this->get_php_mailer($recipient_email, $subject, $html);
+        $php_mailer = $this->get_php_mailer($recipient_email, $subject, $html, null, $plain);
 
         $php_mailer->send();
     }
@@ -273,6 +297,7 @@ class Email_messages
         ?string $subject = null,
         ?string $html = null,
         ?array $candidate = null,
+        ?string $plain = null,
     ): PHPMailer {
         $php_mailer = new PHPMailer(true);
 
@@ -315,7 +340,7 @@ class Email_messages
         }
 
         if ($html) {
-            $plain_text = str_replace(["\n\n", "\n\n\n"], '', strip_tags($html));
+            $plain_text = $plain ?? str_replace(["\n\n", "\n\n\n"], '', strip_tags($html));
 
             if (config('mailtype') === 'html') {
                 $php_mailer->isHTML();
@@ -327,7 +352,9 @@ class Email_messages
             $php_mailer->AltBody = $plain_text;
         }
 
-        $php_mailer->addEmbeddedImage(FCPATH . 'assets/img/logo.png', 'logo.png', 'logo.png', 'base64', 'image/png');
+        if (str_contains($html ?? '', 'cid:logo.png')) {
+            $php_mailer->addEmbeddedImage(FCPATH . 'assets/img/logo.png', 'logo.png', 'logo.png', 'base64', 'image/png');
+        }
 
         return $php_mailer;
     }

@@ -66,7 +66,7 @@ App.Pages.Customers = (function () {
             t('Lignes d’historique effacées','History entries erased')+' · '+p.history+'   '+t('Envois abandonnés','Discarded jobs')+' · '+p.pending,
             t('Copies Baïkal vérifiées à retirer à la prochaine synchronisation','Verified Baikal copies to remove on next sync')+' · '+p.mirrors,
             p.future>p.eligible ? t('Sans notification possible','Cannot notify')+' · '+(p.future-p.eligible) : '',
-            t('Suppression définitive des fiches et des rendez-vous chez tous les prestataires.',
+            t('Suppression définitive des fiches et des rendez-vous chez tous les organisateurs.',
               'Permanently deletes records and appointments across all providers.'),
         ].filter(Boolean).join('\n');
         mail.checked = !all && p.eligible>0;

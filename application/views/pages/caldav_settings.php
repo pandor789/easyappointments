@@ -20,7 +20,7 @@
 
             <div class="card mb-4">
                 <div class="card-body">
-                    <label class="form-label fw-semibold" for="baikal-provider"><?= $t('Prestataire', 'Provider') ?></label>
+                    <label class="form-label fw-semibold" for="baikal-provider"><?= $t('Organisateur', 'Organizer') ?></label>
                     <select class="form-select" id="baikal-provider" <?= empty(vars('baikal_providers')) ? 'disabled' : '' ?>>
                         <?php foreach (vars('baikal_providers') as $provider): ?>
                             <option value="<?= (int) $provider['id'] ?>" <?= $provider['id'] === vars('baikal_selected_provider') ? 'selected' : '' ?>>
@@ -29,7 +29,7 @@
                         <?php endforeach; ?>
                     </select>
                     <?php if (empty(vars('baikal_providers'))): ?>
-                        <div class="form-text"><?= $t('Créez d’abord un prestataire dans les utilisateurs.', 'Create a provider in Users first.') ?></div>
+                        <div class="form-text"><?= $t('Créez d’abord un organisateur dans les utilisateurs.', 'Create an organizer in Users first.') ?></div>
                     <?php endif; ?>
                     <div class="border-top mt-3 pt-3">
                         <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
@@ -117,7 +117,7 @@
                     <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start">
                         <div>
                             <h5 id="ea-subscription-heading" class="mb-1"><?= $t('Abonnement ICS Easy!Appointments', 'Easy!Appointments ICS subscription') ?></h5>
-                            <p class="text-muted mb-1"><?= $t('Lisez les rendez-vous de ce prestataire dans Thunderbird ou un autre agenda. Lecture seule, indépendante de Baïkal et Outlook.', 'Read this provider’s appointments in Thunderbird or another calendar. Read-only, independent of Baikal and Outlook.') ?></p>
+                            <p class="text-muted mb-1"><?= $t('Lisez les rendez-vous de cet organisateur dans Thunderbird ou un autre agenda. Lecture seule, indépendante de Baïkal et Outlook.', 'Read this provider’s appointments in Thunderbird or another calendar. Read-only, independent of Baikal and Outlook.') ?></p>
                             <p class="small mb-2"><?= $t('Seuls les rendez-vous clients, sans noms, notes ni liens privés, sont inclus. Les blocages internes et événements externes ne sont pas publiés.', 'Only customer appointments, without names, notes or private links, are included. Internal restrictions and external events are not published.') ?></p>
                             <strong id="ea-subscription-status" class="small" role="status" aria-live="polite">—</strong>
                         </div>
@@ -141,7 +141,7 @@
                     <div class="d-flex flex-wrap gap-3 justify-content-between align-items-start">
                         <div>
                             <h5 id="supervision-heading" class="mb-1"><?= $t('Centre de supervision des calendriers', 'Calendar supervision') ?></h5>
-                            <p class="text-muted mb-0"><?= $t('Diagnostic du prestataire sélectionné, sans déclencher de synchronisation.', 'Diagnostic for the selected provider without triggering synchronization.') ?></p>
+                            <p class="text-muted mb-0"><?= $t('Diagnostic de l’organisateur sélectionné, sans déclencher de synchronisation.', 'Diagnostic for the selected provider without triggering synchronization.') ?></p>
                         </div>
                         <div class="d-flex flex-wrap gap-2">
                             <select class="form-select w-auto" id="supervision-days" aria-label="<?= $t('Horizon du diagnostic', 'Diagnostic horizon') ?>">
@@ -272,7 +272,7 @@
                         <button id="baikal-connect" type="submit" class="btn btn-primary">
                             <?= $t('Connecter et activer la synchronisation', 'Connect and enable synchronization') ?>
                         </button>
-                        <p class="form-text mb-0 mt-2"><?= $t('Un calendrier modifiable par prestataire. Les événements externes bloquent les créneaux ; ils ne sont pas transformés en rendez-vous clients. Pour changer de calendrier, déconnectez d’abord la source actuelle.', 'One writable calendar per provider. External events block time slots; they do not become customer appointments. Disconnect the current source before choosing another calendar.') ?></p>
+                        <p class="form-text mb-0 mt-2"><?= $t('Un calendrier modifiable par organisateur. Les événements externes bloquent les créneaux ; ils ne sont pas transformés en rendez-vous clients. Pour changer de calendrier, déconnectez d’abord la source actuelle.', 'One writable calendar per provider. External events block time slots; they do not become customer appointments. Disconnect the current source before choosing another calendar.') ?></p>
                     </fieldset>
                 </div>
             </form>

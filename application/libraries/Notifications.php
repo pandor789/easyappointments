@@ -95,7 +95,7 @@ class Notifications
             $provider_link = trusted_site_url('calendar/reschedule/' . $appointment['hash']);
 
             $ics_stream = $resend==='provider' && !empty($provider['settings']['caldav_sync']) ? '' :
-                $this->CI->ics_file->get_stream($appointment, $service, $provider, $customer);
+                $this->CI->ics_file->get_stream($appointment, $service, $provider, $customer, true);
 
             // Notify customer.
             $send_customer =
@@ -126,6 +126,7 @@ class Notifications
                             $customer['email'],
                             $ics_stream,
                             $customer['timezone'],
+                            'customer', $manage_mode,
                         ));
                     $delivered = true;
                     if ($moveId) Move_history::state($moveId,'accepted');
@@ -168,6 +169,7 @@ class Notifications
                             // a second calendar invitation for that same provider.
                             !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                             $provider['timezone'],
+                            'provider', $manage_mode,
                         ));
                     $delivered = true;
                 } catch (Throwable $e) {
@@ -206,6 +208,7 @@ class Notifications
                             $admin['email'],
                             !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                             $admin['timezone'],
+                            'admin', $manage_mode,
                         ));
                 } catch (Throwable $e) {
                     $failed = true;
@@ -244,6 +247,7 @@ class Notifications
                             $secretary['email'],
                             !empty($provider['settings']['caldav_sync']) ? '' : $ics_stream,
                             $secretary['timezone'],
+                            'secretary', $manage_mode,
                         ));
                 } catch (Throwable $e) {
                     $failed = true;
@@ -332,6 +336,7 @@ class Notifications
                             $provider['email'],
                             $cancellation_reason,
                             $provider['timezone'],
+                            'provider',
                         ));
                 } catch (Throwable $e) {
                     $failed = true;
@@ -358,6 +363,7 @@ class Notifications
                             $customer['email'],
                             $cancellation_reason,
                             $customer['timezone'],
+                            'customer',
                         ));
                 } catch (Throwable $e) {
                     $failed = true;
@@ -389,6 +395,7 @@ class Notifications
                             $admin['email'],
                             $cancellation_reason,
                             $admin['timezone'],
+                            'admin',
                         ));
                 } catch (Throwable $e) {
                     $failed = true;
@@ -422,6 +429,7 @@ class Notifications
                             $secretary['email'],
                             $cancellation_reason,
                             $secretary['timezone'],
+                            'secretary',
                         ));
                 } catch (Throwable $e) {
                     $failed = true;

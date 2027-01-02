@@ -11,7 +11,7 @@ $list_url = site_url('calendar?view=list');
     <?php if (can('view', PRIV_APPOINTMENTS)): ?>
     <section class="card p-3 p-md-4 mb-4" id="ea-reset" aria-labelledby="ea-reset-title">
         <h4 id="ea-reset-title"><?= $t('Vider les rendez-vous Easy!Appointments','Clear Easy!Appointments bookings') ?></h4>
-        <p><?= $t('Tous les prestataires, toutes les dates. Les clients, les réglages, les indisponibilités et les événements personnels restent en place.',
+        <p><?= $t('Tous les organisateurs, toutes les dates. Les clients, les réglages, les indisponibilités et les événements personnels restent en place.',
             'All providers and dates. Customer records, settings, blocked time and personal events are kept.') ?></p>
         <div class="d-flex align-items-center gap-3 flex-wrap">
             <button type="button" class="btn btn-outline-danger" id="reset-preview"><?= $t('Voir ce qui sera supprimé','Preview removals') ?></button>
@@ -46,7 +46,7 @@ $list_url = site_url('calendar?view=list');
     <?php if (can('view', PRIV_CUSTOMERS)): ?>
     <section class="card p-3 p-md-4 mb-4 border-danger" id="reset-data" aria-labelledby="purge-title">
         <h4 id="purge-title"><?= $t('Effacer les clients et les rendez-vous','Erase customers and appointments') ?></h4>
-        <p><?= $t('Tous les prestataires et toutes les dates, même si les agendas sont déjà vides. Aucun e-mail d’annulation. Les notifications restantes seront abandonnées.',
+        <p><?= $t('Tous les organisateurs et toutes les dates, même si les agendas sont déjà vides. Aucun e-mail d’annulation. Les notifications restantes seront abandonnées.',
             'All providers and dates, even if the calendars are already empty. No cancellation emails. Outstanding notifications will be discarded.') ?></p>
         <div class="d-flex flex-wrap gap-3 align-items-center">
             <button type="button" class="btn btn-outline-danger" id="purge-preview" aria-controls="purge-panel"><?= $t('Prévisualiser l’effacement complet','Preview full reset') ?></button>
@@ -78,7 +78,7 @@ $list_url = site_url('calendar?view=list');
     </section>
     <?php endif; ?>
     <section class="card p-3 p-md-4 mb-4" id="provider-directory" aria-labelledby="directory-title">
-        <h4 id="directory-title"><?= $t('Rendez-vous par prestataire','Appointments by provider') ?></h4>
+        <h4 id="directory-title"><?= $t('Rendez-vous par organisateur','Appointments by provider') ?></h4>
         <p><?= $t('Ouvrez une liste pour consulter ou modifier les rendez-vous. La zone « Vider l’agenda » permet de prévisualiser les annulations sans effacer les fiches clients.',
             'Open a list to view or edit bookings. Use “Clear calendar” to preview cancellations without erasing any customer records.') ?></p>
         <div class="list-group">
@@ -90,7 +90,7 @@ $list_url = site_url('calendar?view=list');
             </a>
         <?php endforeach; ?>
         <?php if (!vars('maintenance_providers')): ?>
-            <p class="mb-0"><?= $t('Aucun prestataire accessible.', 'No accessible provider.') ?></p>
+            <p class="mb-0"><?= $t('Aucun organisateur accessible.', 'No accessible provider.') ?></p>
         <?php endif; ?>
         </div>
     </section>
@@ -98,7 +98,7 @@ $list_url = site_url('calendar?view=list');
     <?php component('customer_archive'); ?>
     <section class="card p-3 p-md-4 mb-3" id="erase-customers" aria-labelledby="erase-title">
         <h4 id="erase-title"><?= $t('Effacer les fiches clients','Erase customer records') ?></h4>
-        <p><?= $t('Cette action irréversible concerne toutes les fiches clients. Pour annuler des rendez-vous, utilisez la liste du prestataire. Sauvegardez vos données avant tout effacement.',
+        <p><?= $t('Cette action irréversible concerne toutes les fiches clients. Pour annuler des rendez-vous, utilisez la liste de l’organisateur. Sauvegardez vos données avant tout effacement.',
             'This irreversible action affects all customer records. To cancel bookings, use the provider list. Back up your data before erasing records.') ?></p>
         <div class="d-flex flex-wrap gap-2">
             <?php if (can('view', PRIV_APPOINTMENTS)): ?>

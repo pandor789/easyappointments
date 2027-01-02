@@ -62,7 +62,7 @@ App.Pages.CaldavSettings = (function () {
         const n = current?.notifications;
         $('#supervision-notification-policy').text(!n ? '—' :
             t('Client : ', 'Customer: ') + (n.customer_enabled ? t('activé', 'enabled') : t('désactivé', 'disabled')) + ' · ' +
-            t('Prestataire : ', 'Provider: ') + (n.provider_enabled ? (n.provider_address_configured ? t('activé', 'enabled') : t('adresse manquante', 'missing address')) : t('désactivé', 'disabled')));
+            t('Organisateur : ', 'Organizer: ') + (n.provider_enabled ? (n.provider_address_configured ? t('activé', 'enabled') : t('adresse manquante', 'missing address')) : t('désactivé', 'disabled')));
         $('#supervision-notification-counts').text(!n ? '—' :
             t('En attente / vérifiés : ', 'Waiting / verified: ') + (n.counts.waiting + n.counts.verified) +
             ' · ' + t('Dossiers traités : ', 'Jobs processed: ') + n.counts.sent + ' · ' + t('Incertain : ', 'Uncertain: ') + (n.counts.uncertain + n.counts.sending));
@@ -296,7 +296,7 @@ App.Pages.CaldavSettings = (function () {
     function localLabel(value) {
         const labels = {
             missing: t('Absent de la base locale', 'Not in local database'),
-            other_provider: t('Autre prestataire — données masquées', 'Another provider — details hidden'),
+            other_provider: t('Autre organisateur — données masquées', 'Another provider — details hidden'),
             internal_or_projection: t('Indisponibilité locale ou projection', 'Local restriction or projection'),
             appointment: t('Rendez-vous client', 'Customer appointment'),
             detached: t('Lien détaché', 'Detached mapping'),
@@ -332,7 +332,7 @@ App.Pages.CaldavSettings = (function () {
             internal_review: t('Conserver les deux côtés. Vérifier les changements locaux.', 'Keep both sides. Review local changes.'),
             protect_customer: t('Protéger le rendez-vous client ; aucune régularisation automatique.', 'Protect the customer appointment; no automatic reconciliation.'),
             missing_local: t('Conserver le journal historique. Absence locale ≠ autorisation de suppression.', 'Retain the historical journal. Local absence is not permission to delete.'),
-            provider_mismatch: t('Ne pas intervenir : prestataire différent.', 'Do not intervene: different provider.'),
+            provider_mismatch: t('Ne pas intervenir : organisateur différent.', 'Do not intervene: different provider.'),
             linked_review: t('Lien encore présent ou différent : vérifier manuellement.', 'Mapping still present or different: review manually.'),
             uncertain: t('Provenance incertaine : conserver et examiner.', 'Uncertain provenance: retain and review.'),
         })[value] || t('Contrôle manuel', 'Manual review');
@@ -370,7 +370,7 @@ App.Pages.CaldavSettings = (function () {
         const $rows = $('#held-review-rows').empty();
         if (!audit.rows.length) {
             $('<tr>').append($('<td>', { colspan: 4, class: 'text-muted' })
-                .text(t('Aucune correspondance protégée pour ce prestataire.', 'No held mappings for this provider.'))).appendTo($rows);
+                .text(t('Aucune correspondance protégée pour cet organisateur.', 'No held mappings for this provider.'))).appendTo($rows);
         }
         for (const row of audit.rows) {
             const detail = remoteChecks.get(row.id);
@@ -643,7 +643,7 @@ App.Pages.CaldavSettings = (function () {
         $('#supervision-run').on('click', () => run(async () => {
             clearDiagnostic();
             diagnostic = requireSuccess(await App.Http.CaldavSettings.supervision($provider.val(), $('#supervision-days').val()));
-            if (Number(diagnostic.provider_id) !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Prestataire incohérent.', 'Unexpected provider.')); }
+            if (Number(diagnostic.provider_id) !== Number($provider.val())) { clearDiagnostic(); throw new Error(t('Organisateur incohérent.', 'Unexpected provider.')); }
             try { renderDiagnostic(); } catch (e) { console.error('Calendar supervision rendering failed', e.stack); clearDiagnostic(); throw e; }
         }));
         $('#supervision-export').on('click', exportDiagnostic);

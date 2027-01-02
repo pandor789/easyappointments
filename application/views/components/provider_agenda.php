@@ -13,7 +13,7 @@ $bulk = session('role_slug') === DB_SLUG_ADMIN && can('edit', PRIV_SYSTEM_SETTIN
             <h1 id="rdv-heading" tabindex="-1"><?= $t('Liste des rendez-vous','Appointment list') ?></h1></div>
         <label for="rdv-provider"><?= lang('provider') ?>
             <select id="rdv-provider" class="form-select mt-1">
-                <option value=""><?= $t('Sélectionnez un prestataire','Choose a provider') ?></option>
+                <option value=""><?= $t('Sélectionnez un organisateur','Choose an organizer') ?></option>
                 <?php foreach (vars('list_providers') as $p): ?>
                     <option value="<?= (int)$p['id'] ?>"><?= e($p['label']) ?> · n° <?= (int)$p['id'] ?></option>
                 <?php endforeach; ?>
